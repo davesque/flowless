@@ -99,7 +99,7 @@ fn resizing_preserves_the_first_visible_source_line() {
         press(&mut pager, 'j');
     }
     pager.layout(Rect::new(0, 0, 20, 3));
-    assert_eq!(pager.rows[pager.top].line.to_string(), "second");
+    assert_eq!(pager.visible().next().unwrap().line.to_string(), "second");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn automatic_columns_account_for_separators_and_resize() {
     }
     press(&mut pager, 'e');
     pager.layout(Rect::new(0, 0, 162, 11));
-    assert_eq!(pager.rows[pager.top].source, 5);
+    assert_eq!(pager.visible().next().unwrap().source, 5);
 }
 
 #[test]
@@ -321,4 +321,128 @@ fn syntax_stream_matches_a_single_read() {
             .unwrap();
         assert_eq!(reset.text, fresh.text);
     }
+}
+
+#[test]
+fn scroll_limits_are_independent_of_home_and_end() {
+    for (start, end) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut pager = numbered();
+        pager.scroll_past_start = start;
+        pager.scroll_past_end = end;
+        pager.layout(Rect::new(0, 0, 32, 11));
+        assert_eq!(pager.top, 0);
+        press(&mut pager, 'b');
+        assert_eq!(pager.top, if start { -29 } else { 0 });
+        press(&mut pager, 'g');
+        assert_eq!(pager.top, 0);
+        press(&mut pager, 'G');
+        assert_eq!(pager.top, 70);
+        press(&mut pager, 'f');
+        assert_eq!(pager.top, if end { 99 } else { 70 });
+        press(&mut pager, 'G');
+        assert_eq!(pager.top, 70);
+    }
+}
+
+#[test]
+fn scrolling_past_either_edge_keeps_one_real_row_across_three_columns() {
+    let mut pager = numbered();
+    pager.scroll_past_start = true;
+    pager.scroll_past_end = true;
+    let mut screen = Terminal::new(TestBackend::new(62, 4)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    for (jump, step, position, value, range) in [
+        ('g', 'k', 8, "1", "1–1 / 100"),
+        ('G', 'j', 0, "100", "100–100 / 100"),
+    ] {
+        press(&mut pager, jump);
+        for _ in 0..12 {
+            press(&mut pager, step);
+        }
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        for slot in 0..9u16 {
+            let x = slot / 3 * 21;
+            let actual: String = (x..x + 3)
+                .map(|i| frame.buffer[(i, slot % 3)].symbol())
+                .collect();
+            assert_eq!(actual.trim(), if slot == position { value } else { "~" });
+        }
+        let status: String = (0..62).map(|x| frame.buffer[(x, 3)].symbol()).collect();
+        assert!(status.contains(range), "{status}");
+    }
+}
+
+#[test]
+fn padding_survives_reflow_and_is_clamped_on_resize_and_truncation() {
+    let mut pager = Pager::new(Text::from("abcdefghij\nlast"), Some(1));
+    pager.scroll_past_start = true;
+    pager.scroll_past_end = true;
+    pager.layout(Rect::new(0, 0, 4, 9));
+    press(&mut pager, 'b');
+    assert_eq!(pager.top, -7);
+    pager.layout(Rect::new(0, 0, 5, 4));
+    assert_eq!(pager.top, -2);
+    assert_eq!(pager.visible().count(), 1);
+    press(&mut pager, 'G');
+    assert_eq!(pager.top, 0);
+    press(&mut pager, 'f');
+    assert_eq!(pager.top, 2);
+    assert_eq!(pager.visible().next().unwrap().line.to_string(), "last");
+    press(&mut pager, 'F');
+    assert!(pager.following);
+    assert_eq!(pager.top, 0);
+    press(&mut pager, 'j');
+    assert!(!pager.following);
+    pager.update(DocumentUpdate::default());
+    pager.layout(Rect::new(0, 0, 5, 4));
+    press(&mut pager, 'b');
+    assert_eq!(pager.top, 0);
+    assert_eq!(pager.visible().count(), 0);
+}
+
+#[test]
+fn uppercase_steps_cross_edges_without_changing_lowercase_limits() {
+    let mut pager = numbered();
+    let mut screen = Terminal::new(TestBackend::new(32, 11)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    for (key, top) in [
+        ('K', -1),
+        ('Y', -6),
+        ('k', -6),
+        ('j', -5),
+        ('e', 0),
+        ('y', 0),
+        ('G', 70),
+        ('J', 71),
+        ('E', 76),
+        ('j', 76),
+        ('k', 75),
+        ('y', 70),
+        ('e', 70),
+        ('E', 75),
+        ('G', 70),
+        ('g', 0),
+        ('Y', -5),
+        ('g', 0),
+    ] {
+        press(&mut pager, key);
+        screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(pager.top, top, "after {key}");
+    }
+}
+
+#[test]
+fn uppercase_steps_stop_at_one_visible_row_and_pause_following() {
+    let mut pager = numbered();
+    pager.layout(Rect::new(0, 0, 32, 4));
+    press(&mut pager, 'F');
+    press(&mut pager, 'E');
+    assert!(!pager.following);
+    press(&mut pager, 'E');
+    assert_eq!(pager.visible_range(), 99..100);
+    press(&mut pager, 'g');
+    press(&mut pager, 'Y');
+    press(&mut pager, 'Y');
+    assert_eq!(pager.visible_range(), 0..1);
+    assert_eq!(pager.top, -8);
 }

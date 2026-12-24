@@ -42,6 +42,8 @@ wrapped continuations.
 | `j`, Down, Enter | Forward one row |
 | `k`, Up | Back one row |
 | `e` / `y` | Forward / back five rows |
+| `J` / `K` | Forward / back one row, even past the file edges |
+| `E` / `Y` | Forward / back five rows, even past the file edges |
 | `h` / `l` | Back / forward one column |
 | Left / Right | Pan all columns left / right by half a column width |
 | `S` | Toggle line wrapping and reset horizontal position |
@@ -52,6 +54,29 @@ wrapped continuations.
 | `F` | Jump to the end and follow new lines, or stop following |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
+
+## Position code near the start or end
+
+Press `G` then `E` to leave five rows below the file, or `g` then `Y` to leave
+five rows above it. Use `J` and `K` for single rows. These uppercase
+keys work without any options.
+
+To let ordinary scrolling cross the file edges too, enable either option
+or combine them. Both are off by default.
+
+```bash
+flowless --scroll-past-start --scroll-past-end src/main.rs
+```
+
+With `--scroll-past-start`, press `g` then `b` to put the first row at the
+bottom of the last column.
+With `--scroll-past-end`, press `G` then `f` to put the last row at the top
+of the first column. A `~` marks each row outside the file as you scroll
+past either edge.
+
+Use `j` and `k` to adjust the position one display row at a time. The
+markers never count toward the row numbers. Press `g` or `G` to return
+to the usual first or last screen.
 
 ## Follow a log
 

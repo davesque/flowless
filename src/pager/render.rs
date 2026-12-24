@@ -37,25 +37,31 @@ impl Pager {
             return;
         }
 
+        let overscrolled = self.top < 0 || self.top > self.end();
         for col in 0..self.columns {
             let x = area.x + col * self.width.saturating_add(1);
-            let first = self.top + usize::from(col) * usize::from(self.height);
+            let first = self.top + col as isize * self.height as isize;
             for y in 0..area.height - 1 {
                 if col > 0 {
                     frame.render_widget("│".dark_gray(), Rect::new(x - 1, area.y + y, 1, 1));
                 }
-                if let Some(row) = self.rows.get(first + usize::from(y)) {
-                    let rect = Rect::new(x, area.y + y, self.width, 1);
+                let index = first + y as isize;
+                let rect = Rect::new(x, area.y + y, self.width, 1);
+                if index >= 0
+                    && let Some(row) = self.rows.get(index as usize)
+                {
                     if self.left == 0 {
                         frame.render_widget(&row.line, rect);
                     } else {
                         draw_slice(frame, rect, &row.line, self.left);
                     }
+                } else if overscrolled {
+                    frame.render_widget("~".dark_gray(), rect);
                 }
             }
         }
 
-        let last = (self.top + self.capacity()).min(self.rows.len());
+        let visible = self.visible_range();
         let status = Line::from(vec![
             if self.following {
                 " FOLLOW  ^C stop ".black().on_green().bold()
@@ -64,8 +70,8 @@ impl Pager {
             },
             format!(
                 "  {}–{} / {}   {} cols   ",
-                (self.top + 1).min(last),
-                last,
+                (visible.start + 1).min(visible.end),
+                visible.end,
                 self.rows.len(),
                 self.columns
             )
@@ -106,6 +112,8 @@ fn draw_slice(frame: &mut Frame, rect: Rect, line: &Line<'_>, left: usize) {
 const HELP: &[(&str, &str)] = &[
     ("j / k", "One row forward / back (also Down / Up)"),
     ("e / y", "Five rows forward / back"),
+    ("J / K", "One row forward / back, even past file edges"),
+    ("E / Y", "Five rows forward / back, even past file edges"),
     ("h / l", "Previous / next column"),
     ("Left / Right", "Pan long lines by half a column"),
     ("S", "Toggle wrapping and reset horizontal position"),

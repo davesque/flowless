@@ -52,6 +52,14 @@ struct Options {
     #[arg(short = 'S', long)]
     chop_long_lines: bool,
 
+    /// Scroll backward until the first row reaches the bottom of the last column
+    #[arg(long)]
+    scroll_past_start: bool,
+
+    /// Scroll forward until the last row reaches the top of the first column
+    #[arg(long)]
+    scroll_past_end: bool,
+
     /// Start at the end and follow new lines (also +F)
     #[arg(short = 'F', long)]
     follow: bool,
@@ -175,6 +183,8 @@ fn run(
     );
     pager.set_chop(options.chop_long_lines);
     pager.following = options.follow;
+    pager.scroll_past_start = options.scroll_past_start;
+    pager.scroll_past_end = options.scroll_past_end;
     let mode = options.color_mode();
     let mut decoder = Decoder::new(mode).with_syntax(options.syntax());
     let mut redraw = true;

@@ -67,15 +67,17 @@ impl Pager {
     }
 
     pub(super) fn layout(&mut self, area: Rect) {
+        let past_end = self.top > self.end();
         self.height = area.height.saturating_sub(1).max(1);
         self.columns = self
             .sizing
             .count(area.width, self.height, self.document.lines.len());
         let width = area.width.saturating_sub(self.columns - 1) / self.columns;
         if width != self.width {
-            let source = self.rows.get(self.top).map_or(0, |row| row.source);
+            let top = self.top.max(0) as usize;
+            let source = self.rows.get(top).map_or(0, |row| row.source);
             let start = self.rows.partition_point(|row| row.source < source);
-            let offset = (self.top - start) * usize::from(self.width);
+            let offset = (top - start) * usize::from(self.width);
 
             self.width = width.max(1);
             self.reflow(0);
@@ -85,13 +87,18 @@ impl Pager {
                 .rows
                 .partition_point(|row| row.source <= source)
                 .saturating_sub(1);
-            self.top = (start + offset / usize::from(self.width)).min(last);
+            if self.top >= 0 {
+                self.top = (start + offset / usize::from(self.width)).min(last) as isize;
+            }
         }
-        self.top = if self.following {
-            self.end()
+        if self.following {
+            self.top = self.end();
         } else {
-            self.top.min(self.end())
-        };
+            if !past_end && !self.scroll_past_end {
+                self.top = self.top.min(self.end());
+            }
+            self.clamp_top();
+        }
         if self.left > 0 {
             let widest = self
                 .visible()

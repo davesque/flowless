@@ -24,7 +24,10 @@ pub struct Pager {
     columns: u16,
     height: u16,
     width: u16,
-    top: usize,
+    // Negative positions leave space before the first display row.
+    top: isize,
+    pub scroll_past_start: bool,
+    pub scroll_past_end: bool,
     pub following: bool,
     chop: bool,
     left: usize,
@@ -41,6 +44,8 @@ impl Pager {
             height: 1,
             width: 0,
             top: 0,
+            scroll_past_start: false,
+            scroll_past_end: false,
             following: false,
             chop: false,
             left: 0,
@@ -61,16 +66,43 @@ impl Pager {
         }
     }
 
-    fn capacity(&self) -> usize {
-        usize::from(self.columns) * usize::from(self.height)
+    fn capacity(&self) -> isize {
+        self.columns as isize * self.height as isize
+    }
+
+    fn visible_range(&self) -> std::ops::Range<usize> {
+        let start = self.top.max(0) as usize;
+        let end = (self.top + self.capacity()) as usize;
+        start..end.min(self.rows.len())
     }
 
     fn visible(&self) -> impl Iterator<Item = &Row> {
-        self.rows.iter().skip(self.top).take(self.capacity())
+        self.rows[self.visible_range()].iter()
     }
 
-    fn end(&self) -> usize {
-        self.rows.len().saturating_sub(self.capacity())
+    // G and follow mode always use the last full screen.
+    fn end(&self) -> isize {
+        (self.rows.len() as isize - self.capacity()).max(0)
+    }
+
+    // Always keep at least one display row on screen.
+    fn clamp_top(&mut self) {
+        self.top = if self.rows.is_empty() {
+            0
+        } else {
+            self.top
+                .clamp(1 - self.capacity(), self.rows.len() as isize - 1)
+        };
+    }
+
+    // Ordinary movement can return from an uppercase step one row at a time.
+    fn limit_scroll(&mut self, previous: isize) {
+        if !self.scroll_past_start {
+            self.top = self.top.max(previous.min(0));
+        }
+        if !self.scroll_past_end {
+            self.top = self.top.min(previous.max(self.end()));
+        }
     }
 
     pub fn set_chop(&mut self, chop: bool) {
@@ -128,6 +160,7 @@ impl Pager {
             KeyCode::Char('F') => {
                 self.following = true;
                 self.top = self.end();
+                return true;
             }
             KeyCode::Char('?') => self.help = Some(0),
             KeyCode::Char('S') => self.set_chop(!self.chop),
@@ -135,24 +168,27 @@ impl Pager {
             KeyCode::Left => self.pan(false),
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => return false,
             KeyCode::Char('c') if ctrl => return false,
-            KeyCode::Char('j') | KeyCode::Down | KeyCode::Enter => self.top += 1,
-            KeyCode::Char('k') | KeyCode::Up => self.top = self.top.saturating_sub(1),
-            KeyCode::Char('e') => self.top += 5,
-            KeyCode::Char('y') => self.top = self.top.saturating_sub(5),
+            KeyCode::Char('j' | 'J') | KeyCode::Down | KeyCode::Enter => self.top += 1,
+            KeyCode::Char('k' | 'K') | KeyCode::Up => self.top -= 1,
+            KeyCode::Char('e' | 'E') => self.top += 5,
+            KeyCode::Char('y' | 'Y') => self.top -= 5,
             KeyCode::Char('f' | ' ') | KeyCode::PageDown => self.top += screen,
-            KeyCode::Char('b') | KeyCode::PageUp => self.top = self.top.saturating_sub(screen),
+            KeyCode::Char('b') | KeyCode::PageUp => self.top -= screen,
             KeyCode::Char('d') => self.top += half,
-            KeyCode::Char('u') => self.top = self.top.saturating_sub(half),
-            KeyCode::Char('l') => self.top += usize::from(self.height),
-            KeyCode::Char('h') => self.top = self.top.saturating_sub(usize::from(self.height)),
+            KeyCode::Char('u') => self.top -= half,
+            KeyCode::Char('l') => self.top += self.height as isize,
+            KeyCode::Char('h') => self.top -= self.height as isize,
             KeyCode::Char('g') | KeyCode::Home => self.top = 0,
             KeyCode::Char('G') | KeyCode::End => self.top = self.end(),
             _ => {}
         }
-        if self.top < previous {
+        if !matches!(key.code, KeyCode::Char('J' | 'K' | 'E' | 'Y')) {
+            self.limit_scroll(previous);
+        }
+        self.clamp_top();
+        if self.top < previous || self.top > self.end() {
             self.following = false;
         }
-        self.top = self.top.min(self.end());
         true
     }
 }
