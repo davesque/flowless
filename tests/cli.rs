@@ -58,3 +58,26 @@ fn only_no_color_strips_redirected_ansi() {
         assert_eq!(output.stdout, expected);
     }
 }
+
+#[test]
+fn language_options_are_validated() {
+    let languages = run(&["--list-languages"]);
+    assert!(languages.status.success());
+    assert!(
+        String::from_utf8(languages.stdout)
+            .unwrap()
+            .contains("Rust\trs")
+    );
+    for args in [
+        &["-l", "not-a-real-language"][..],
+        &["-l", "py", "--diff"],
+        &["--language", "json", "--detect-syntax"],
+        &["--detect-syntax", "--no-color"],
+        &["--language", "rust", "-R"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2));
+    }
+    let output = run(&["--language", "rust", "Cargo.toml"]);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, include_bytes!("../Cargo.toml"));
+}

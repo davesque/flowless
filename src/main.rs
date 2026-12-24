@@ -2,6 +2,7 @@ mod decoder;
 mod highlight;
 mod input;
 mod pager;
+mod syntax;
 
 use std::{
     fs::File,
@@ -31,6 +32,10 @@ use decoder::{
 
 use input::Input;
 use pager::Pager;
+use syntax::{
+    Language,
+    Syntax,
+};
 
 /// Read a file or piped text in continuous, top-to-bottom columns.
 #[derive(Parser)]
@@ -51,7 +56,19 @@ struct Options {
     #[arg(short = 'F', long)]
     follow: bool,
 
-    /// Keep input colors and skip automatic Git diff highlighting
+    /// Highlight as a language by name or extension (e.g. rust, py, json)
+    #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG")]
+    language: Option<Language>,
+
+    /// Guess the language from the first line, including on stdin
+    #[arg(long, group = "color")]
+    detect_syntax: bool,
+
+    /// Show supported languages and file extensions
+    #[arg(long)]
+    list_languages: bool,
+
+    /// Keep input colors and skip automatic highlighting
     #[arg(short = 'R', long, alias = "plain", group = "color")]
     preserve_color: bool,
 
@@ -80,6 +97,21 @@ impl Options {
         }
     }
 
+    fn syntax(&self) -> Syntax {
+        if let Some(language) = self.language {
+            Syntax::Explicit(language)
+        } else if self.detect_syntax {
+            Syntax::Detect
+        } else if self.color_mode() == ColorMode::Auto
+            && let Some(path) = self.file.as_deref()
+            && path.as_os_str() != "-"
+        {
+            Syntax::file(path)
+        } else {
+            Syntax::Off
+        }
+    }
+
     fn redirect(&self, mut input: impl Read) -> io::Result<()> {
         let mut output = io::stdout().lock();
         if self.color_mode() == ColorMode::Never {
@@ -101,6 +133,9 @@ fn main() -> io::Result<()> {
             arg
         }
     }));
+    if options.list_languages {
+        return syntax::list(io::stdout().lock());
+    }
     let mut bytes = Vec::new();
     let input = match options.file.as_deref() {
         Some(path) if path.as_os_str() != "-" => {
@@ -141,7 +176,7 @@ fn run(
     pager.set_chop(options.chop_long_lines);
     pager.following = options.follow;
     let mode = options.color_mode();
-    let mut decoder = Decoder::new(mode);
+    let mut decoder = Decoder::new(mode).with_syntax(options.syntax());
     let mut redraw = true;
     loop {
         if bytes.is_empty() && matches!(input, Input::Closed) {
@@ -183,8 +218,33 @@ mod tests {
     use ansi_to_tui::IntoText;
 
     fn parse(input: &[u8], options: &Options) -> ratatui::text::Text<'static> {
-        let mut decoder = Decoder::new(options.color_mode());
+        let mut decoder = Decoder::new(options.color_mode()).with_syntax(options.syntax());
         decoder.refresh(input, false).unwrap().unwrap().text
+    }
+
+    #[test]
+    fn file_and_pipe_defaults_and_overrides() {
+        let code = b"fn main() {}\n";
+        let plain = code.into_text().unwrap();
+        let render = |args: &[&str]| parse(code, &Options::parse_from(args));
+        let rust = render(&["flowless", "main.rs"]);
+        assert_ne!(rust, plain);
+        assert_eq!(render(&["flowless"]), plain);
+        assert_eq!(render(&["flowless", "-"]), plain);
+        assert_eq!(render(&["flowless", "-R", "main.rs"]), plain);
+        assert_eq!(render(&["flowless", "--no-color", "main.rs"]), plain);
+        assert_eq!(render(&["flowless", "--detect-syntax"]), rust);
+        assert_eq!(render(&["flowless", "-l", "rs"]), rust);
+        assert_eq!(render(&["flowless", "--language", "rust", "foo.py"]), rust);
+        let colored = b"\x1b[35mfn main() {}\x1b[m\n";
+        assert_eq!(
+            parse(colored, &Options::parse_from(["flowless", "main.rs"])),
+            colored.into_text().unwrap()
+        );
+        assert_eq!(
+            parse(colored, &Options::parse_from(["flowless", "-l", "rust"])),
+            rust
+        );
     }
 
     const PATCH: &str = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn old() {}\n+fn new() {}\n";

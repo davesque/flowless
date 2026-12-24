@@ -13,7 +13,13 @@ use ratatui::{
     text::Text,
 };
 
-use crate::highlight;
+use crate::{
+    highlight,
+    syntax::{
+        Source,
+        Syntax,
+    },
+};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum ColorMode {
@@ -33,6 +39,8 @@ pub struct DocumentUpdate {
 #[derive(Default)]
 pub struct Decoder {
     mode: ColorMode,
+    syntax: Syntax,
+    source: Option<Source>,
     seen: usize,
     // Only Delta needs the full history. Remember the last highlighted input
     // length so a quiet poll can flush any batches that arrived since then.
@@ -52,11 +60,16 @@ impl Decoder {
         }
     }
 
+    pub fn with_syntax(mut self, syntax: Syntax) -> Self {
+        self.syntax = syntax;
+        self
+    }
+
     pub fn refresh(&mut self, input: &[u8], active: bool) -> io::Result<Option<DocumentUpdate>> {
         let len = input.len();
         let previous = self.seen;
         if len < previous {
-            *self = Self::new(self.mode);
+            *self = Self::new(self.mode).with_syntax(self.syntax);
         } else if let Some((rendered, when)) = self.last_patch {
             // Flush on idle or EOF, and cap the delay on a busy stream.
             let busy = active && previous < len && when.elapsed() < Duration::from_millis(400);
@@ -74,11 +87,23 @@ impl Decoder {
 
     fn decode(&mut self, input: &[u8]) -> io::Result<DocumentUpdate> {
         let tail = &input[self.offset..];
+        let explicit = matches!(self.syntax, Syntax::Explicit(_));
         let patch = self.last_patch.is_some()
             || self.mode == ColorMode::Diff
-            || (self.mode == ColorMode::Auto
+            || (!explicit
+                && self.mode == ColorMode::Auto
                 && highlight::is_patch(&String::from_utf8_lossy(tail)));
         if !patch || input.is_empty() {
+            // Incoming colors win over automatic source highlighting, even if
+            // the first escape arrives after an uncolored prefix.
+            if !explicit && tail.contains(&0x1b) {
+                if self.source.is_some() {
+                    *self = Self::new(self.mode).with_syntax(self.syntax);
+                    return self.decode_tail(input);
+                }
+            } else if self.offset == 0 {
+                self.source = self.syntax.resolve(input).map(Source::new);
+            }
             return self.decode_tail(tail);
         }
 
@@ -128,14 +153,24 @@ impl Decoder {
     }
 
     fn parse_lines(&mut self, bytes: &[u8], complete: bool) -> io::Result<Text<'static>> {
-        let lines = String::from_utf8_lossy(bytes);
-        if self.mode == ColorMode::Never {
+        if bytes.is_empty() {
+            return Ok(Text::default());
+        }
+        let mut lines = String::from_utf8_lossy(bytes);
+        if self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)) {
             let mut stripper = self.stripper.clone();
             let clean: String = stripper.strip_next(&lines).collect();
             if complete {
                 self.stripper = stripper;
             }
-            return ansi(clean.as_bytes(), Style::default());
+            lines = clean.into();
+        }
+        if let Some(source) = &mut self.source {
+            return Ok(if complete {
+                source.highlight(&lines)
+            } else {
+                source.clone().highlight(&lines)
+            });
         }
         if !complete || !lines.contains('\x1b') {
             return ansi(lines.as_bytes(), self.style);

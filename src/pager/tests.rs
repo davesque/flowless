@@ -283,3 +283,42 @@ fn split_input_matches_one_pass_at_every_byte() {
         }
     }
 }
+
+#[test]
+fn syntax_stream_matches_a_single_read() {
+    use crate::syntax::{
+        self,
+        Syntax,
+    };
+    for (syntax, input) in [
+        (
+            Syntax::Detect,
+            "#!/usr/bin/env python3\nname = '🌱'\nprint(name)",
+        ),
+        (
+            Syntax::Explicit(syntax::language("rs").unwrap()),
+            "/* comment\r\nfn ignored()\n*/\n\x1b[31mfn test()\x1b[0m {}",
+        ),
+        (
+            Syntax::file("x.rs".as_ref()),
+            "fn main() {}\n\x1b[31mcolored\x1b[0m\nnext",
+        ),
+    ] {
+        let bytes = input.as_bytes();
+        let mut decoder = Decoder::default().with_syntax(syntax);
+        let expected = decoder.refresh(bytes, false).unwrap().unwrap().text;
+        let mut decoder = Decoder::default().with_syntax(syntax);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        for end in 1..=bytes.len() {
+            pager.update(decoder.refresh(&bytes[..end], true).unwrap().unwrap());
+        }
+        assert_eq!(pager.document, expected);
+        let reset = decoder.refresh(b"fn x() {}", true).unwrap().unwrap();
+        let fresh = Decoder::default()
+            .with_syntax(syntax)
+            .refresh(b"fn x() {}", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reset.text, fresh.text);
+    }
+}

@@ -75,11 +75,35 @@ Press Right to inspect a long line without wrapping. All columns share
 the same horizontal position. Press `S` to return to wrapped text.
 Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 
+## Syntax highlighting
+
+Open a file with `flowless src/main.rs` or `flowless Cargo.toml` to see
+syntax colors. Flowless checks the file name and extension, then tries
+the first line if the name is unfamiliar. It uses your terminal’s palette.
+
+Pipes keep their original colors by default. Use `--detect-syntax` to
+look for first-line clues such as a shebang, `fn main(`, or a JSON
+object with a quoted key. For short snippets or pretty-printed JSON
+that starts with just `{`, choose the language yourself.
+
+```bash
+cat script | flowless --detect-syntax
+git show HEAD:src/main.rs | flowless -l rust
+flowless --language json response.txt
+flowless --list-languages
+```
+
+`-l` accepts a language name or extension and replaces incoming colors.
+It takes precedence over file names and Git patch detection. Use `-R`
+to skip automatic highlighting and keep the original colors. Lines
+longer than 16 KiB are displayed without source highlighting.
+
 ## Colors and Git patches
 
 Flowless detects `diff --git` headers. With Delta installed, added and
 removed lines keep their signs and have distinct backgrounds. Code inside
-the patch gets language-specific colors. Other text keeps its ANSI colors.
+the patch gets language-specific colors. Flowless preserves existing ANSI
+colors in other input unless you explicitly replace or remove them.
 
 - `git diff --color=always | flowless -R` keeps Git’s colors and skips Delta.
   You can also use `--preserve-color`.
