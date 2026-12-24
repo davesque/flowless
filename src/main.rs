@@ -48,8 +48,8 @@ struct Options {
     follow: bool,
 
     /// Keep input colors and skip automatic Git diff highlighting
-    #[arg(short = 'R', long, group = "color")]
-    plain: bool,
+    #[arg(short = 'R', long, alias = "plain", group = "color")]
+    preserve_color: bool,
 
     /// Replace input colors with Delta highlighting, even without a Git header
     #[arg(long, group = "color")]
@@ -65,7 +65,7 @@ struct Options {
 
 impl Options {
     fn auto_diff(&self) -> bool {
-        !self.plain && !self.no_color && !self.diff
+        !self.preserve_color && !self.no_color && !self.diff
     }
 
     fn redirect(&self, mut input: impl Read) -> io::Result<()> {
@@ -198,7 +198,9 @@ fn parse(input: &[u8], options: &Options) -> io::Result<ratatui::text::Text<'sta
             Err(error) => {
                 return Err(io::Error::new(
                     error.kind(),
-                    format!("delta failed ({error}). Use --plain to read the original patch."),
+                    format!(
+                        "delta failed ({error}). Use --preserve-color to read the original patch."
+                    ),
                 ));
             }
         }
@@ -216,9 +218,9 @@ mod tests {
     const PATCH: &str = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn old() {}\n+fn new() {}\n";
 
     #[test]
-    fn plain_keeps_git_colors_and_no_color_removes_them() {
+    fn preserve_color_keeps_git_colors_and_no_color_removes_them() {
         let colored = format!("\x1b[31m{PATCH}\x1b[0m");
-        for flag in ["-R", "--plain", "--no-color"] {
+        for flag in ["-R", "--preserve-color", "--plain", "--no-color"] {
             let options = Options::parse_from(["flowless", flag]);
             let text = parse(colored.as_bytes(), &options).unwrap();
             assert_eq!(text.lines[0].to_string(), "diff --git a/x.rs b/x.rs");

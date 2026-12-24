@@ -23,7 +23,7 @@ fn rejects_zero_columns() {
 fn color_modes_are_exclusive() {
     for args in [
         ["--diff", "-R"],
-        ["--no-color", "--plain"],
+        ["--no-color", "--preserve-color"],
         ["--diff", "--no-color"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_flowless"))

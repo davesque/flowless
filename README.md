@@ -82,7 +82,7 @@ removed lines keep their signs and have distinct backgrounds. Code inside
 the patch gets language-specific colors. Other text keeps its ANSI colors.
 
 - `git diff --color=always | flowless -R` keeps Git’s colors and skips Delta.
-  You can also use `--plain`.
+  You can also use `--preserve-color`.
 - `flowless --diff changes.patch` replaces existing colors with Delta
   highlighting, even without a Git header.
 - `flowless --no-color` removes input colors and shows a monochrome pager.
