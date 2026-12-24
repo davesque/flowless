@@ -18,3 +18,45 @@ fn rejects_zero_columns() {
         .unwrap();
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn color_modes_are_exclusive() {
+    for args in [
+        ["--diff", "-R"],
+        ["--no-color", "--plain"],
+        ["--diff", "--no-color"],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_flowless"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+    }
+}
+
+#[test]
+fn only_no_color_strips_redirected_ansi() {
+    use std::{
+        io::Write,
+        process::Stdio,
+    };
+
+    let colored = b"\x1b[38;2;40;90;100mhello\x1b[0m\tworld\n";
+    for flag in ["-R", "--diff", "--no-color"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_flowless"))
+            .arg(flag)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(colored).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let expected: &[u8] = if flag == "--no-color" {
+            b"hello\tworld\n"
+        } else {
+            colored
+        };
+        assert_eq!(output.stdout, expected);
+    }
+}

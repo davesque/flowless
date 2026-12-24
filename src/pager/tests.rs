@@ -10,7 +10,7 @@ fn numbered() -> Pager {
     let lines = (1..=100)
         .map(|n| Line::from(n.to_string()))
         .collect::<Vec<_>>();
-    Pager::new(Text::from(lines), 3)
+    Pager::new(Text::from(lines), Some(3))
 }
 
 fn press(pager: &mut Pager, key: char) -> bool {
@@ -18,10 +18,10 @@ fn press(pager: &mut Pager, key: char) -> bool {
 }
 
 #[test]
-fn single_steps_move_all_three_columns_in_lockstep() {
+fn row_steps_move_all_three_columns_in_lockstep() {
     let mut pager = numbered();
     let mut screen = Terminal::new(TestBackend::new(32, 11)).unwrap();
-    for (key, offset) in [('g', 0), ('j', 1), ('e', 2), ('k', 1), ('y', 0)] {
+    for (key, offset) in [('g', 0), ('j', 1), ('e', 6), ('y', 1), ('k', 0)] {
         assert!(press(&mut pager, key));
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         for col in 0..3u16 {
@@ -43,6 +43,8 @@ fn movements_are_bounded_at_both_ends() {
     pager.layout(Rect::new(0, 0, 32, 11));
     for (key, top) in [
         ('k', 0),
+        ('j', 1),
+        ('y', 0),
         ('f', 30),
         ('b', 0),
         (' ', 30),
@@ -51,6 +53,8 @@ fn movements_are_bounded_at_both_ends() {
         ('l', 40),
         ('h', 30),
         ('G', 70),
+        ('k', 69),
+        ('e', 70),
         ('j', 70),
         ('g', 0),
     ] {
@@ -66,7 +70,7 @@ fn wrapping_preserves_empty_lines_wide_characters_and_color() {
         .as_bytes()
         .into_text()
         .unwrap();
-    let mut pager = Pager::new(text, 1);
+    let mut pager = Pager::new(text, Some(1));
     pager.layout(Rect::new(0, 0, 4, 3));
     let lines: Vec<_> = pager.rows.iter().map(|r| r.line.to_string()).collect();
     assert_eq!(lines, ["ab界", "cd", "", "last"]);
@@ -75,11 +79,164 @@ fn wrapping_preserves_empty_lines_wide_characters_and_color() {
 
 #[test]
 fn resizing_preserves_the_first_visible_source_line() {
-    let mut pager = Pager::new(Text::from("long line\nsecond\nthird\nlast"), 1);
+    let mut pager = Pager::new(Text::from("long line\nsecond\nthird\nlast"), Some(1));
     pager.layout(Rect::new(0, 0, 4, 3));
     for _ in 0..3 {
-        press(&mut pager, 'e');
+        press(&mut pager, 'j');
     }
     pager.layout(Rect::new(0, 0, 20, 3));
     assert_eq!(pager.rows[pager.top].line.to_string(), "second");
+}
+
+#[test]
+fn automatic_columns_fit_content_and_ignore_rare_outliers() {
+    for (length, expected) in [(25, 4), (76, 3), (92, 2)] {
+        let mut lines = vec![Line::from("x".repeat(length)); 99];
+        lines.push(Line::from("x".repeat(500)));
+        let mut pager = Pager::new(Text::from(lines), None);
+        pager.layout(Rect::new(0, 0, 250, 21));
+        assert_eq!(pager.columns, expected);
+    }
+}
+
+#[test]
+fn automatic_columns_account_for_separators_and_resize() {
+    let text = ("\x1b[32m".to_owned() + &"界".repeat(40) + "\x1b[0m\n").repeat(100);
+    let mut pager = Pager::new(text.as_bytes().into_text().unwrap(), None);
+    for (width, expected) in [(100, 1), (160, 1), (161, 2), (242, 3)] {
+        pager.layout(Rect::new(0, 0, width, 11));
+        assert_eq!(pager.columns, expected);
+    }
+    press(&mut pager, 'e');
+    pager.layout(Rect::new(0, 0, 162, 11));
+    assert_eq!(pager.rows[pager.top].source, 5);
+}
+
+#[test]
+fn short_input_avoids_empty_columns_unless_requested() {
+    let text = Text::from("first\nsecond");
+    let area = Rect::new(0, 0, 300, 11);
+    let mut auto = Pager::new(text.clone(), None);
+    auto.layout(area);
+    assert_eq!(auto.columns, 1);
+    let mut fixed = Pager::new(text, Some(3));
+    fixed.layout(area);
+    assert_eq!(fixed.columns, 3);
+}
+
+#[test]
+fn arrows_pan_all_columns_and_keep_styles() {
+    let text = "\x1b[31mabcdefghij\x1b[0m\n0123456789\nnext\nline"
+        .as_bytes()
+        .into_text()
+        .unwrap();
+    let mut pager = Pager::new(text, Some(2));
+    let mut screen = Terminal::new(TestBackend::new(13, 2)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    pager.handle(KeyCode::Right.into());
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(frame.buffer[(0, 0)].symbol(), "d");
+    assert_eq!(frame.buffer[(0, 0)].fg, Color::Red);
+    assert_eq!(frame.buffer[(7, 0)].symbol(), "3");
+    assert_eq!(pager.top, 0);
+
+    pager.handle(KeyCode::Left.into());
+    screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(pager.left, 0);
+    press(&mut pager, 'l');
+    assert_eq!(pager.top, 1);
+    press(&mut pager, 'h');
+    assert_eq!(pager.top, 0);
+    press(&mut pager, 'S');
+    screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(pager.rows[1].line.to_string(), "ghij");
+}
+
+#[test]
+fn pan_stops_at_end_and_clamps_on_resize() {
+    let mut pager = Pager::new(Text::from("abcdefg"), Some(1));
+    pager.set_chop(true);
+    pager.layout(Rect::new(0, 0, 6, 5));
+    pager.handle(KeyCode::Right.into());
+    pager.layout(Rect::new(0, 0, 6, 5));
+    assert_eq!(pager.left, 1);
+    pager.layout(Rect::new(0, 0, 12, 5));
+    assert_eq!(pager.left, 0);
+}
+
+#[test]
+fn help_scrolls_independently_and_returns_to_the_same_row() {
+    let mut pager = numbered();
+    let mut screen = Terminal::new(TestBackend::new(60, 6)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    press(&mut pager, 'e');
+    press(&mut pager, '?');
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(frame.buffer[(1, 0)].symbol(), "j");
+    press(&mut pager, 'j');
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(frame.buffer[(1, 0)].symbol(), "e");
+    assert!(press(&mut pager, 'q'));
+    assert_eq!(pager.help, None);
+    assert_eq!(pager.top, 5);
+    assert!(!press(&mut pager, 'q'));
+}
+
+#[test]
+fn follow_pins_the_last_row_until_paused_then_catches_up() {
+    let mut pager = numbered();
+    let area = Rect::new(0, 0, 32, 11);
+    pager.layout(area);
+    press(&mut pager, 'F');
+    assert_eq!(pager.top, 70);
+    pager.update(Text::from("101\n102"), false, false);
+    pager.layout(area);
+    assert_eq!(pager.top, 72);
+    pager.layout(Rect::new(0, 0, 32, 10));
+    assert_eq!(pager.top, 75);
+    assert!(pager.handle(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    pager.update(Text::from("103"), false, false);
+    pager.layout(Rect::new(0, 0, 32, 10));
+    assert_eq!(pager.top, 75);
+    press(&mut pager, 'F');
+    assert_eq!(pager.top, 76);
+    press(&mut pager, 'k');
+    assert!(!pager.following);
+    assert_eq!(pager.top, 75);
+}
+
+#[test]
+fn all_follow_interrupts_leave_the_pager_open() {
+    let mut pager = numbered();
+    pager.layout(Rect::new(0, 0, 32, 11));
+    for key in [
+        KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        KeyCode::Esc.into(),
+        KeyCode::Char('F').into(),
+    ] {
+        press(&mut pager, 'F');
+        assert!(pager.following);
+        assert!(pager.handle(key));
+        assert!(!pager.following);
+    }
+    press(&mut pager, 'F');
+    assert!(!press(&mut pager, 'q'));
+}
+
+#[test]
+fn completing_a_partial_line_reflows_only_the_tail() {
+    let mut pager = Pager::new(Text::from("one\ntw"), Some(1));
+    let area = Rect::new(0, 0, 3, 3);
+    pager.layout(area);
+    press(&mut pager, 'F');
+    pager.update(Text::from("two!\nend"), false, true);
+    pager.layout(area);
+    let lines: Vec<_> = pager.rows.iter().map(|row| row.line.to_string()).collect();
+    assert_eq!(lines, ["one", "two", "!", "end"]);
+    assert_eq!(pager.top, 2);
+    pager.update(Text::default(), true, false);
+    pager.layout(area);
+    assert!(pager.rows.is_empty());
+    assert_eq!(pager.top, 0);
 }

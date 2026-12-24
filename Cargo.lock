@@ -319,6 +319,7 @@ name = "flowless"
 version = "0.1.0"
 dependencies = [
  "ansi-to-tui",
+ "anstream",
  "clap",
  "crossterm",
  "ratatui",
