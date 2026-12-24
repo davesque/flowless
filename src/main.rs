@@ -12,10 +12,7 @@ use std::{
     },
     num::NonZeroU16,
     path::PathBuf,
-    time::{
-        Duration,
-        Instant,
-    },
+    time::Duration,
 };
 
 use clap::{
@@ -145,21 +142,14 @@ fn run(
     pager.following = options.follow;
     let mode = options.color_mode();
     let mut decoder = Decoder::new(mode);
-    let mut kept = 0;
-    let mut previous_len = 0;
-    let mut last_decode = Instant::now();
     let mut redraw = true;
     loop {
         if bytes.is_empty() && matches!(input, Input::Closed) {
             return Ok(());
         }
         let active = input.active(pager.following);
-        let changed = kept != bytes.len() || previous_len != bytes.len();
-        if changed && !(active && decoder.should_batch(kept, bytes.len(), last_decode.elapsed())) {
-            let (text, update) = decoder.decode(&bytes, kept)?;
-            pager.update(text, update);
-            previous_len = bytes.len();
-            last_decode = Instant::now();
+        if let Some(update) = decoder.refresh(&bytes, active)? {
+            pager.update(update);
             redraw = true;
         }
         if redraw {
@@ -181,11 +171,9 @@ fn run(
         {
             return Ok(());
         }
-        kept = if input.active(pager.following) {
-            input.update(&mut bytes)?
-        } else {
-            bytes.len()
-        };
+        if input.active(pager.following) {
+            input.update(&mut bytes)?;
+        }
     }
 }
 
@@ -194,8 +182,9 @@ mod tests {
     use super::*;
     use ansi_to_tui::IntoText;
 
-    fn parse(input: &[u8], options: &Options) -> io::Result<ratatui::text::Text<'static>> {
-        Ok(Decoder::new(options.color_mode()).decode(input, 0)?.0)
+    fn parse(input: &[u8], options: &Options) -> ratatui::text::Text<'static> {
+        let mut decoder = Decoder::new(options.color_mode());
+        decoder.refresh(input, false).unwrap().unwrap().text
     }
 
     const PATCH: &str = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn old() {}\n+fn new() {}\n";
@@ -205,7 +194,7 @@ mod tests {
         let colored = format!("\x1b[31m{PATCH}\x1b[0m");
         for flag in ["-R", "--preserve-color", "--plain", "--no-color"] {
             let options = Options::parse_from(["flowless", flag]);
-            let text = parse(colored.as_bytes(), &options).unwrap();
+            let text = parse(colored.as_bytes(), &options);
             assert_eq!(text.lines[0].to_string(), "diff --git a/x.rs b/x.rs");
             let fg = text.lines[0].spans[0].style.fg;
             assert_eq!(
@@ -220,10 +209,13 @@ mod tests {
     fn delta_preserves_markers_after_split_header() {
         let mut decoder = Decoder::new(ColorMode::Auto);
         let bytes = PATCH.as_bytes();
-        decoder.decode(&bytes[..7], 0).unwrap();
-        let (text, update) = decoder.decode(bytes, 7).unwrap();
-        assert_eq!(update, pager::Update::Replace);
-        assert_eq!(text, highlight::delta(bytes).unwrap().into_text().unwrap());
+        decoder.refresh(&bytes[..7], true).unwrap();
+        let update = decoder.refresh(bytes, false).unwrap().unwrap();
+        assert_eq!(update.from_line, 0);
+        assert_eq!(
+            update.text,
+            highlight::delta(bytes).unwrap().into_text().unwrap()
+        );
     }
 
     #[test]
@@ -231,8 +223,8 @@ mod tests {
     fn delta_preserves_markers_and_replaces_input_colors() {
         let options = Options::parse_from(["flowless", "--diff"]);
         let colored = PATCH.replace("new", "\x1b[35mnew\x1b[0m");
-        let expected = parse(PATCH.as_bytes(), &options).unwrap();
-        assert_eq!(parse(colored.as_bytes(), &options).unwrap(), expected);
+        let expected = parse(PATCH.as_bytes(), &options);
+        assert_eq!(parse(colored.as_bytes(), &options), expected);
         assert_eq!(expected.lines[5].to_string(), "+fn new() {}");
         assert!(expected.lines[5].spans[0].style.bg.is_some());
     }

@@ -32,12 +32,10 @@ impl Input {
                     Ok(0) => break,
                     Ok(n) => Ok(buffer[..n].to_vec()),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        break;
-                    }
+                    Err(e) => Err(e),
                 };
-                if tx.send(chunk).is_err() {
+                let failed = chunk.is_err();
+                if tx.send(chunk).is_err() || failed {
                     break;
                 }
             }
@@ -53,23 +51,22 @@ impl Input {
         }
     }
 
-    // Return the length of the unchanged prefix, including after truncation.
-    pub fn update(&mut self, bytes: &mut Vec<u8>) -> io::Result<usize> {
-        let mut kept = bytes.len();
+    pub fn update(&mut self, bytes: &mut Vec<u8>) -> io::Result<()> {
+        let previous = bytes.len();
         match self {
             Self::File(file) => {
                 let len = file.metadata()?.len();
-                if len < kept as u64 {
+                if len < previous as u64 {
                     file.rewind()?;
                     bytes.clear();
-                    kept = 0;
                 }
-                if len > kept as u64 {
-                    file.take(BATCH as u64).read_to_end(bytes)?;
-                }
+                // Read only the observed growth, even if the writer appends
+                // again between checking the length and reading the file.
+                let growth = len - bytes.len() as u64;
+                file.take(growth.min(BATCH as u64)).read_to_end(bytes)?;
             }
             Self::Stream(rx) => {
-                while bytes.len() - kept < BATCH {
+                while bytes.len() - previous < BATCH {
                     match rx.try_recv() {
                         Ok(chunk) => bytes.extend(chunk?),
                         Err(TryRecvError::Empty) => break,
@@ -82,7 +79,7 @@ impl Input {
             }
             Self::Closed => {}
         }
-        Ok(kept)
+        Ok(())
     }
 }
 
@@ -107,17 +104,18 @@ mod tests {
 
         let mut bytes = Vec::new();
         writer.write_all(b"first")?;
-        assert_eq!(input.update(&mut bytes)?, 0);
+        input.update(&mut bytes)?;
+        assert_eq!(bytes, b"first");
         writer.write_all(b" line\n")?;
-        assert_eq!(input.update(&mut bytes)?, 5);
+        input.update(&mut bytes)?;
         assert_eq!(bytes, b"first line\n");
         writer.set_len(0)?;
         writer.rewind()?;
         writer.write_all(b"new")?;
-        assert_eq!(input.update(&mut bytes)?, 0);
+        input.update(&mut bytes)?;
         assert_eq!(bytes, b"new");
         writer.set_len(0)?;
-        assert_eq!(input.update(&mut bytes)?, 0);
+        input.update(&mut bytes)?;
         assert!(bytes.is_empty());
         Ok(())
     }
@@ -128,14 +126,15 @@ mod tests {
         let mut input = Input::Stream(rx);
         let mut bytes = Vec::new();
         tx.send(Ok(b"one".to_vec())).unwrap();
-        assert_eq!(input.update(&mut bytes)?, 0);
-        assert_eq!(input.update(&mut bytes)?, 3);
+        input.update(&mut bytes)?;
+        input.update(&mut bytes)?;
+        assert_eq!(bytes, b"one");
         assert!(input.active(false));
 
         tx.send(Ok(b" two".to_vec())).unwrap();
         tx.send(Ok(b" three".to_vec())).unwrap();
         drop(tx);
-        assert_eq!(input.update(&mut bytes)?, 3);
+        input.update(&mut bytes)?;
         assert_eq!(bytes, b"one two three");
         assert!(!input.active(true));
         assert!(matches!(input, Input::Closed));

@@ -1,21 +1,22 @@
 use std::process::Command;
 
+fn run(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_flowless"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
 #[test]
 fn redirected_output_preserves_the_input_bytes() {
-    let output = Command::new(env!("CARGO_BIN_EXE_flowless"))
-        .args(["-n", "3", "Cargo.toml"])
-        .output()
-        .unwrap();
+    let output = run(&["-n", "3", "Cargo.toml"]);
     assert!(output.status.success());
     assert_eq!(output.stdout, include_bytes!("../Cargo.toml"));
 }
 
 #[test]
 fn rejects_zero_columns() {
-    let output = Command::new(env!("CARGO_BIN_EXE_flowless"))
-        .args(["--columns", "0"])
-        .output()
-        .unwrap();
+    let output = run(&["--columns", "0"]);
     assert_eq!(output.status.code(), Some(2));
 }
 
@@ -26,10 +27,7 @@ fn color_modes_are_exclusive() {
         ["--no-color", "--preserve-color"],
         ["--diff", "--no-color"],
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_flowless"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = run(&args);
         assert_eq!(output.status.code(), Some(2));
     }
 }

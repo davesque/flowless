@@ -8,12 +8,23 @@ use ratatui::{
 };
 
 use super::*;
+use crate::decoder::{
+    ColorMode,
+    Decoder,
+};
 
 fn numbered() -> Pager {
     let lines = (1..=100)
         .map(|n| Line::from(n.to_string()))
         .collect::<Vec<_>>();
     Pager::new(Text::from(lines), Some(3))
+}
+
+fn update(from_line: usize, text: &'static str) -> DocumentUpdate {
+    DocumentUpdate {
+        from_line,
+        text: text.into(),
+    }
 }
 
 fn press(pager: &mut Pager, key: char) -> bool {
@@ -192,13 +203,13 @@ fn follow_pins_the_last_row_until_paused_then_catches_up() {
     pager.layout(area);
     press(&mut pager, 'F');
     assert_eq!(pager.top, 70);
-    pager.update(Text::from("101\n102"), Update::Append);
+    pager.update(update(100, "101\n102"));
     pager.layout(area);
     assert_eq!(pager.top, 72);
     pager.layout(Rect::new(0, 0, 32, 10));
     assert_eq!(pager.top, 75);
     assert!(pager.handle(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    pager.update(Text::from("103"), Update::Append);
+    pager.update(update(102, "103"));
     pager.layout(Rect::new(0, 0, 32, 10));
     assert_eq!(pager.top, 75);
     press(&mut pager, 'F');
@@ -233,13 +244,42 @@ fn completing_a_partial_line_reflows_only_the_tail() {
     let area = Rect::new(0, 0, 3, 3);
     pager.layout(area);
     press(&mut pager, 'F');
-    pager.update(Text::from("two!\nend"), Update::CompleteLastLine);
+    pager.update(update(1, "two!\nend"));
     pager.layout(area);
     let lines: Vec<_> = pager.rows.iter().map(|row| row.line.to_string()).collect();
     assert_eq!(lines, ["one", "two", "!", "end"]);
     assert_eq!(pager.top, 2);
-    pager.update(Text::default(), Update::Replace);
+    pager.update(DocumentUpdate::default());
     pager.layout(area);
     assert!(pager.rows.is_empty());
     assert_eq!(pager.top, 0);
+}
+
+#[test]
+fn split_input_matches_one_pass_at_every_byte() {
+    let bytes =
+        "head\n\x1b[31m紅\r\nred\x1b[1m\n\nbold\x1b[0m\nplain\n\x1b[38;2;1;2;3m🌱\x1b[m\nend"
+            .as_bytes();
+    for mode in [ColorMode::Auto, ColorMode::Preserve, ColorMode::Never] {
+        let expected = if mode == ColorMode::Never {
+            "head\n紅\r\nred\n\nbold\nplain\n🌱\nend".as_bytes()
+        } else {
+            bytes
+        }
+        .into_text()
+        .unwrap();
+        for size in 1..=bytes.len() {
+            let mut decoder = Decoder::new(mode);
+            let mut pager = Pager::new(Text::default(), Some(1));
+            for start in (0..bytes.len()).step_by(size) {
+                let update = decoder
+                    .refresh(&bytes[..(start + size).min(bytes.len())], true)
+                    .unwrap()
+                    .unwrap();
+                assert!(update.from_line <= pager.document.lines.len());
+                pager.update(update);
+            }
+            assert_eq!(pager.document, expected, "mode {mode:?}, chunk size {size}");
+        }
+    }
 }

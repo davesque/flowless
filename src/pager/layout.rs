@@ -94,10 +94,7 @@ impl Pager {
         };
         if self.left > 0 {
             let widest = self
-                .rows
-                .iter()
-                .skip(self.top)
-                .take(self.capacity())
+                .visible()
                 .map(|row| row.line.width())
                 .max()
                 .unwrap_or_default();

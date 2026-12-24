@@ -16,12 +16,7 @@ use ratatui::{
     text::Text,
 };
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Update {
-    Replace,
-    Append,
-    CompleteLastLine,
-}
+use crate::decoder::DocumentUpdate;
 
 pub struct Pager {
     document: Text<'static>,
@@ -54,15 +49,10 @@ impl Pager {
         }
     }
 
-    pub fn update(&mut self, text: Text<'static>, update: Update) {
-        let count = self.document.lines.len();
-        let start = match update {
-            Update::Replace => 0,
-            Update::Append => count,
-            Update::CompleteLastLine => count.saturating_sub(1),
-        };
+    pub fn update(&mut self, update: DocumentUpdate) {
+        let start = update.from_line;
         self.document.lines.truncate(start);
-        self.document.lines.extend(text.lines);
+        self.document.lines.extend(update.text.lines);
         if start == 0 && matches!(self.sizing, Sizing::Auto { .. }) {
             self.sizing = Sizing::auto(&self.document);
         }
@@ -73,6 +63,10 @@ impl Pager {
 
     fn capacity(&self) -> usize {
         usize::from(self.columns) * usize::from(self.height)
+    }
+
+    fn visible(&self) -> impl Iterator<Item = &Row> {
+        self.rows.iter().skip(self.top).take(self.capacity())
     }
 
     fn end(&self) -> usize {
@@ -93,8 +87,10 @@ impl Pager {
         let step = (width / 2).max(1);
         if right {
             if !self.chop {
-                let mut visible = self.rows.iter().skip(self.top).take(self.capacity());
-                if !visible.any(|row| self.document.lines[row.source].width() > width) {
+                if !self
+                    .visible()
+                    .any(|row| self.document.lines[row.source].width() > width)
+                {
                     return;
                 }
                 self.set_chop(true);

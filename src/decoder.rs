@@ -1,6 +1,9 @@
 use std::{
     io,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use ansi_to_tui::IntoText;
@@ -10,26 +13,33 @@ use ratatui::{
     text::Text,
 };
 
-use crate::{
-    highlight,
-    pager::Update,
-};
+use crate::highlight;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum ColorMode {
+    #[default]
     Auto,
     Preserve,
     Diff,
     Never,
 }
 
+#[derive(Default)]
+pub struct DocumentUpdate {
+    pub from_line: usize,
+    pub text: Text<'static>,
+}
+
+#[derive(Default)]
 pub struct Decoder {
     mode: ColorMode,
-    patch: bool,
-    // Checkpoint at the start of the unfinished line. A split UTF-8 character
-    // or escape is decoded again when the rest of the line arrives.
+    seen: usize,
+    // Only Delta needs the full history. Remember the last highlighted input
+    // length so a quiet poll can flush any batches that arrived since then.
+    last_patch: Option<(usize, Instant)>,
+    // Byte and line positions at the start of the unfinished line.
     offset: usize,
-    partial_visible: bool,
+    line: usize,
     style: Style,
     stripper: StripStr,
 }
@@ -38,56 +48,55 @@ impl Decoder {
     pub fn new(mode: ColorMode) -> Self {
         Self {
             mode,
-            patch: mode == ColorMode::Diff,
-            offset: 0,
-            partial_visible: false,
-            style: Style::default(),
-            stripper: StripStr::new(),
+            ..Self::default()
         }
     }
 
-    // Batch rapid patch updates, but flush on the first quiet poll.
-    pub fn should_batch(&self, kept: usize, len: usize, elapsed: Duration) -> bool {
-        self.patch && kept > 0 && kept < len && elapsed < Duration::from_millis(400)
-    }
-
-    pub fn decode(&mut self, input: &[u8], kept: usize) -> io::Result<(Text<'static>, Update)> {
-        if kept == 0 {
+    pub fn refresh(&mut self, input: &[u8], active: bool) -> io::Result<Option<DocumentUpdate>> {
+        let len = input.len();
+        let previous = self.seen;
+        if len < previous {
             *self = Self::new(self.mode);
-        }
-        if self.mode == ColorMode::Auto && !self.patch {
-            self.patch = highlight::is_patch(&String::from_utf8_lossy(&input[self.offset..]));
-        }
-        if self.patch && !input.is_empty() {
-            match self.highlight_patch(input) {
-                Ok(text) => return Ok((text, Update::Replace)),
-                Err(error)
-                    if self.mode == ColorMode::Auto && error.kind() == io::ErrorKind::NotFound =>
-                {
-                    // Delta is optional. Avoid retrying on every append.
-                    *self = Self::new(ColorMode::Preserve);
-                    return self.decode(input, 0);
-                }
-                Err(error) => {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!(
-                            "delta failed ({error}). Use --preserve-color to read the original patch."
-                        ),
-                    ));
-                }
+        } else if let Some((rendered, when)) = self.last_patch {
+            // Flush on idle or EOF, and cap the delay on a busy stream.
+            let busy = active && previous < len && when.elapsed() < Duration::from_millis(400);
+            if rendered == len || busy {
+                self.seen = len;
+                return Ok(None);
             }
+        } else if previous == len {
+            return Ok(None);
+        }
+        let update = self.decode(input)?;
+        self.seen = len;
+        Ok(Some(update))
+    }
+
+    fn decode(&mut self, input: &[u8]) -> io::Result<DocumentUpdate> {
+        let tail = &input[self.offset..];
+        let patch = self.last_patch.is_some()
+            || self.mode == ColorMode::Diff
+            || (self.mode == ColorMode::Auto
+                && highlight::is_patch(&String::from_utf8_lossy(tail)));
+        if !patch || input.is_empty() {
+            return self.decode_tail(tail);
         }
 
-        let update = if kept == 0 {
-            Update::Replace
-        } else if self.partial_visible {
-            Update::CompleteLastLine
-        } else {
-            Update::Append
-        };
-        let text = self.decode_tail(&input[self.offset..])?;
-        Ok((text, update))
+        match self.highlight_patch(input) {
+            Ok(text) => {
+                self.last_patch = Some((input.len(), Instant::now()));
+                Ok(DocumentUpdate { from_line: 0, text })
+            }
+            Err(e) if self.mode == ColorMode::Auto && e.kind() == io::ErrorKind::NotFound => {
+                // Delta is optional. Avoid retrying on every append.
+                *self = Self::new(ColorMode::Preserve);
+                self.decode_tail(input)
+            }
+            Err(e) => Err(io::Error::new(
+                e.kind(),
+                format!("delta failed ({e}). Use --preserve-color to read the original patch."),
+            )),
+        }
     }
 
     fn highlight_patch(&self, input: &[u8]) -> io::Result<Text<'static>> {
@@ -99,7 +108,8 @@ impl Decoder {
         ansi(&highlight::delta(source.as_bytes())?, Style::default())
     }
 
-    fn decode_tail(&mut self, bytes: &[u8]) -> io::Result<Text<'static>> {
+    fn decode_tail(&mut self, bytes: &[u8]) -> io::Result<DocumentUpdate> {
+        let from_line = self.line;
         // A trailing CR may still become CRLF.
         let end = bytes
             .strip_suffix(b"\r")
@@ -109,38 +119,31 @@ impl Decoder {
             .map_or(0, |n| n + 1);
         self.offset += end;
         let (complete, partial) = bytes.split_at(end);
-        let mut text = self.complete(&String::from_utf8_lossy(complete))?;
-        self.partial_visible = false;
+        let mut text = self.parse_lines(complete, true)?;
+        self.line += text.lines.len();
         if !partial.is_empty() {
-            let partial = String::from_utf8_lossy(partial);
-            let line = if self.mode == ColorMode::Never {
-                self.stripper
-                    .clone()
-                    .strip_next(&partial)
-                    .collect::<String>()
-                    .into()
-            } else {
-                partial
-            };
-            let tail = ansi(line.as_bytes(), self.style)?;
-            self.partial_visible = !tail.lines.is_empty();
-            text.lines.extend(tail.lines);
+            text.lines.extend(self.parse_lines(partial, false)?.lines);
         }
-        Ok(text)
+        Ok(DocumentUpdate { from_line, text })
     }
 
-    fn complete(&mut self, lines: &str) -> io::Result<Text<'static>> {
+    fn parse_lines(&mut self, bytes: &[u8], complete: bool) -> io::Result<Text<'static>> {
+        let lines = String::from_utf8_lossy(bytes);
         if self.mode == ColorMode::Never {
-            let clean: String = self.stripper.strip_next(lines).collect();
+            let mut stripper = self.stripper.clone();
+            let clean: String = stripper.strip_next(&lines).collect();
+            if complete {
+                self.stripper = stripper;
+            }
             return ansi(clean.as_bytes(), Style::default());
         }
-        if !lines.contains('\x1b') {
+        if !complete || !lines.contains('\x1b') {
             return ansi(lines.as_bytes(), self.style);
         }
 
         // ansi-to-tui omits empty spans. A temporary character on the next
         // line exposes the final style even after an invisible reset.
-        let mut probe = lines.to_owned();
+        let mut probe = lines.into_owned();
         probe.push('.');
         let mut text = ansi(probe.as_bytes(), self.style)?;
         self.style = text
@@ -172,58 +175,29 @@ mod tests {
     use crate::pager::Pager;
 
     #[test]
-    fn split_input_matches_one_pass_at_every_byte() {
-        let bytes =
-            "head\n\x1b[31m紅\r\nred\x1b[1m\n\nbold\x1b[0m\nplain\n\x1b[38;2;1;2;3m🌱\x1b[m\nend"
-                .as_bytes();
-        for mode in [ColorMode::Auto, ColorMode::Preserve, ColorMode::Never] {
-            let expected = if mode == ColorMode::Never {
-                anstream::adapter::strip_bytes(bytes)
-                    .into_vec()
-                    .into_text()
-                    .unwrap()
-            } else {
-                bytes.into_text().unwrap()
-            };
-            for size in 1..=bytes.len() {
-                let mut decoder = Decoder::new(mode);
-                let mut actual = Text::default();
-                for start in (0..bytes.len()).step_by(size) {
-                    let (text, update) = decoder
-                        .decode(&bytes[..(start + size).min(bytes.len())], start)
-                        .unwrap();
-                    match update {
-                        Update::Replace => assert_eq!(start, 0),
-                        Update::Append => (),
-                        Update::CompleteLastLine => {
-                            actual.lines.pop();
-                        }
-                    }
-                    actual.lines.extend(text.lines);
-                }
-                assert_eq!(actual, expected, "mode {mode:?}, chunk size {size}");
-            }
-        }
-    }
-
-    #[test]
     fn only_batches_busy_patch_streams() {
-        let patch = Decoder::new(ColorMode::Diff);
-        let soon = Duration::from_millis(100);
-        assert!(patch.should_batch(20, 30, soon));
-        assert!(!patch.should_batch(0, 30, soon));
-        assert!(!patch.should_batch(30, 30, soon));
-        assert!(!patch.should_batch(20, 30, Duration::from_millis(400)));
-        assert!(!Decoder::new(ColorMode::Auto).should_batch(20, 30, soon));
+        let mut decoder = Decoder::default();
+        assert!(decoder.refresh(b"one", true).unwrap().is_some());
+        assert!(decoder.refresh(b"one", true).unwrap().is_none());
+        assert!(decoder.refresh(b"one!", true).unwrap().is_some());
+        decoder.last_patch = Some((4, Instant::now()));
+        assert!(decoder.refresh(b"one!", true).unwrap().is_none());
+        assert!(decoder.refresh(b"one!!", true).unwrap().is_none());
+        assert_eq!(decoder.seen, 5);
     }
 
     #[test]
     fn truncation_resets_style_and_partial_line() {
         let mut decoder = Decoder::new(ColorMode::Auto);
-        decoder.decode(b"\x1b[31mred\npartial", 0).unwrap();
-        let (text, update) = decoder.decode(b"fresh", 0).unwrap();
-        assert_eq!(update, Update::Replace);
-        assert_eq!(text, Text::from("fresh"));
+        let original = b"\x1b[31mred\npartial";
+        decoder.refresh(original, true).unwrap();
+        let update = decoder.refresh(b"fresh", true).unwrap().unwrap();
+        assert_eq!(update.from_line, 0);
+        assert_eq!(update.text, Text::from("fresh"));
+        let cleared = decoder.refresh(b"", true).unwrap().unwrap();
+        assert_eq!(cleared.from_line, 0);
+        assert!(cleared.text.lines.is_empty());
+        assert!(decoder.refresh(b"", true).unwrap().is_none());
     }
 
     #[test]
@@ -236,10 +210,8 @@ mod tests {
             let mut pager = Pager::new(Default::default(), Some(1));
             let start = std::time::Instant::now();
             for _ in 0..batches {
-                let kept = input.len();
                 input.push_str(&chunk);
-                let (text, update) = decoder.decode(input.as_bytes(), kept).unwrap();
-                pager.update(text, update);
+                pager.update(decoder.refresh(input.as_bytes(), true).unwrap().unwrap());
             }
             std::hint::black_box(pager);
             eprintln!("{} lines in {:?}", batches * 100, start.elapsed());
