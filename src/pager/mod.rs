@@ -63,7 +63,7 @@ impl Pager {
             help: None,
             rows: Vec::new(),
             selection: None,
-            selection_style: Style::default().bg(Color::Rgb(55, 70, 90)),
+            selection_style: Style::default().bg(Color::Rgb(45, 56, 72)),
             menu: None,
             notice: None,
         }

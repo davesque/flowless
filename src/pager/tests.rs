@@ -582,7 +582,7 @@ mod mouse {
             for x in 0..9 {
                 let expected = x != 4; // Keep the column divider clear.
                 assert_eq!(
-                    frame.buffer[(x, y)].bg == Color::Rgb(55, 70, 90),
+                    frame.buffer[(x, y)].bg == pager.selection_style.bg.unwrap(),
                     expected,
                     "{x},{y}"
                 );
@@ -604,7 +604,8 @@ mod mouse {
         let cell = &frame.buffer[(0, 0)];
         assert_eq!(cell.fg, Color::Green);
         assert!(!cell.modifier.contains(Modifier::REVERSED));
-        assert_eq!(cell.bg, Color::Rgb(55, 70, 90));
+        assert_ne!(cell.bg, Color::Reset);
+        assert_eq!(cell.bg, pager.selection_style.bg.unwrap());
         assert_eq!(cell.bg, frame.buffer[(7, 0)].bg);
 
         send(&mut pager, Down(Left), (2, 0));
@@ -662,7 +663,10 @@ mod mouse {
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         for y in 0..5 {
             for x in 0..4 {
-                assert_eq!(frame.buffer[(x, y)].bg == Color::Rgb(55, 70, 90), y < 3);
+                assert_eq!(
+                    frame.buffer[(x, y)].bg == pager.selection_style.bg.unwrap(),
+                    y < 3
+                );
             }
         }
         send(&mut pager, Down(Left), (0, 0));
