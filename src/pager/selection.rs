@@ -1,0 +1,147 @@
+use std::{
+    io,
+    ops::Range,
+};
+
+use crossterm::event::{
+    MouseButton,
+    MouseEvent,
+    MouseEventKind,
+};
+
+use super::{
+    Pager,
+    layout,
+};
+
+// Positions are in source lines and terminal cells, independent of wrapping.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Point {
+    line: usize,
+    start: usize,
+    end: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Selection {
+    anchor: Point,
+    head: Point,
+    dragging: bool,
+}
+
+impl Selection {
+    pub(super) fn last_line(self) -> usize {
+        self.anchor.max(self.head).line
+    }
+
+    pub(super) fn cells(self, line: usize) -> Range<usize> {
+        let first = self.anchor.min(self.head);
+        let last = self.anchor.max(self.head);
+        if self.anchor == self.head || line < first.line || line > last.line {
+            return 0..0;
+        }
+        let start = if line == first.line { first.start } else { 0 };
+        let end = if line == last.line {
+            last.end
+        } else {
+            usize::MAX
+        };
+        start..end
+    }
+
+    fn text(self, pager: &Pager) -> String {
+        let mut text = String::new();
+        let first = self.anchor.min(self.head).line;
+        for line in first..=self.last_line() {
+            if line > first {
+                text.push('\n');
+            }
+            let cells = self.cells(line);
+            for glyph in layout::glyphs(&pager.document.lines[line]) {
+                if cells.contains(&glyph.cells.start) {
+                    text.push_str(glyph.symbol);
+                }
+            }
+        }
+        text
+    }
+}
+
+impl Pager {
+    fn point(&self, event: MouseEvent) -> Option<Point> {
+        let stride = self.width as usize + 1;
+        let col = event.column as usize / stride;
+        let x = event.column as usize % stride;
+        if col >= self.columns as usize || x >= self.width as usize || event.row >= self.height {
+            return None;
+        }
+        let index = self.top + col as isize * self.height as isize + event.row as isize;
+        let row = self.rows.get(usize::try_from(index).ok()?)?;
+        let line = row.source;
+        let width = row.line.width();
+        if self.left + x >= width {
+            let end = row.offset + width;
+            return Some(Point {
+                line,
+                start: end,
+                end,
+            });
+        }
+
+        // Treat both halves of a wide glyph and all cells of a tab as one unit.
+        let cell = row.offset + self.left + x;
+        let glyph = layout::glyphs(&self.document.lines[line]).find(|g| g.cells.contains(&cell))?;
+        Some(Point {
+            line,
+            start: glyph.cells.start,
+            end: glyph.cells.end,
+        })
+    }
+
+    pub fn mouse(&mut self, event: MouseEvent, copy: impl FnOnce(&str) -> io::Result<()>) {
+        use MouseEventKind::*;
+        if matches!(event.kind, ScrollUp | ScrollDown) {
+            let step = if event.kind == ScrollDown { 3 } else { -3 };
+            if let Some(scroll) = &mut self.help {
+                *scroll = scroll.saturating_add_signed(step);
+            } else {
+                self.top += step;
+                self.clamp_top();
+                self.following = false;
+                self.selection = self.selection.filter(|s| s.dragging);
+                self.notice = None;
+            }
+            return;
+        }
+        if self.help.is_some() {
+            return;
+        }
+        match event.kind {
+            Down(MouseButton::Left) => {
+                self.notice = None;
+                self.selection = self.point(event).map(|anchor| Selection {
+                    anchor,
+                    head: anchor,
+                    dragging: true,
+                });
+            }
+            Drag(MouseButton::Left) | Up(MouseButton::Left) => {
+                let Some(mut selection) = self.selection.filter(|s| s.dragging) else {
+                    return;
+                };
+                if let Some(point) = self.point(event) {
+                    selection.head = point;
+                }
+                selection.dragging = matches!(event.kind, Drag(_));
+                self.selection = Some(selection);
+                if !selection.dragging && selection.head != selection.anchor {
+                    self.notice = Some(match copy(&selection.text(self)) {
+                        Ok(()) => "Copied".into(),
+                        Err(error) => format!("Copy failed: {error}"),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+}

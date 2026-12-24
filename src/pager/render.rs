@@ -4,6 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{
         Color,
+        Modifier,
         Style,
         Stylize,
     },
@@ -55,6 +56,24 @@ impl Pager {
                     } else {
                         draw_slice(frame, rect, &row.line, self.left);
                     }
+                    if let Some(selection) = self.selection {
+                        let cells = selection.cells(row.source);
+                        let offset = row.offset + self.left;
+                        let start = cells.start.saturating_sub(offset);
+                        let end = cells
+                            .end
+                            .saturating_sub(offset)
+                            .min(row.line.width().saturating_sub(self.left))
+                            .min(self.width as usize);
+                        if start < end {
+                            let selected =
+                                Rect::new(x + start as u16, rect.y, (end - start) as u16, 1);
+                            frame.buffer_mut().set_style(
+                                selected,
+                                Style::default().add_modifier(Modifier::REVERSED),
+                            );
+                        }
+                    }
                 } else if overscrolled {
                     frame.render_widget("~".dark_gray(), rect);
                 }
@@ -63,7 +82,9 @@ impl Pager {
 
         let visible = self.visible_range();
         let status = Line::from(vec![
-            if self.following {
+            if let Some(message) = &self.notice {
+                format!(" {message} ").black().on_cyan()
+            } else if self.following {
                 " FOLLOW  ^C stop ".black().on_green().bold()
             } else {
                 " flowless ".black().on_cyan().bold()
@@ -114,6 +135,8 @@ const HELP: &[(&str, &str)] = &[
     ("e / y", "Five rows forward / back"),
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
+    ("Left drag", "Select text and copy on release"),
+    ("Wheel", "Scroll three rows, even past file edges"),
     ("h / l", "Previous / next column"),
     ("Left / Right", "Pan long lines by half a column"),
     ("S", "Toggle wrapping and reset horizontal position"),

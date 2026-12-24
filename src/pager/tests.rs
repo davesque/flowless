@@ -481,3 +481,137 @@ fn tab_stops_span_colors_and_wide_glyphs_before_wrapping() {
     assert_eq!(rows, ["界  ", "R   ", "    ", "X"]);
     assert_eq!(pager.rows[1].line.spans[0].style.fg, Some(Color::Red));
 }
+
+mod mouse {
+    use super::*;
+    use crossterm::event::{
+        MouseButton::*,
+        MouseEvent,
+        MouseEventKind::{
+            self,
+            *,
+        },
+    };
+    use ratatui::style::Modifier;
+
+    fn event(kind: MouseEventKind, (column, row): (u16, u16)) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    fn send(pager: &mut Pager, kind: MouseEventKind, pos: (u16, u16)) {
+        pager.mouse(event(kind, pos), |_| panic!("unexpected copy"));
+    }
+
+    fn release(pager: &mut Pager, pos: (u16, u16)) -> String {
+        let mut copied = String::new();
+        pager.mouse(event(Up(Left), pos), |text| {
+            copied.push_str(text);
+            Ok(())
+        });
+        copied
+    }
+
+    #[test]
+    fn reverse_drag_across_columns_highlights_and_copies_in_source_order() {
+        let mut pager = Pager::new(Text::from("ab界cde\n\nlast"), Some(2));
+        let mut screen = Terminal::new(TestBackend::new(9, 3)).unwrap();
+        screen.draw(|f| pager.draw(f)).unwrap();
+        send(&mut pager, Down(Left), (6, 1));
+        send(&mut pager, Drag(Left), (3, 0));
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        for y in 0..2 {
+            for x in 0..9 {
+                let expected = if y == 0 {
+                    matches!(x, 2 | 3)
+                } else {
+                    matches!(x, 0..=2 | 5 | 6)
+                };
+                assert_eq!(
+                    frame.buffer[(x, y)].modifier.contains(Modifier::REVERSED),
+                    expected,
+                    "{x},{y}"
+                );
+            }
+        }
+        // Releasing over the divider keeps the last valid drag position.
+        assert_eq!(release(&mut pager, (4, 1)), "界cde\n\nla");
+        send(&mut pager, Up(Left), (1, 0));
+    }
+
+    #[test]
+    fn copies_tabs_and_combining_marks_without_styles_or_wrap_padding() {
+        let mut pager = Pager::new("a\t\x1b[31me\u{301}x!界".into_text().unwrap(), Some(1));
+        pager.layout(Rect::new(0, 0, 4, 5));
+        send(&mut pager, Down(Left), (2, 0));
+        assert_eq!(release(&mut pager, (3, 1)), "\te\u{301}x!");
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release(&mut pager, (0, 2)), "a\te\u{301}x!界");
+    }
+
+    #[test]
+    fn panned_selection_tracks_source_and_cancels_on_replacement() {
+        let mut pager = Pager::new(Text::from("abcdefghij"), Some(1));
+        let area = Rect::new(0, 0, 6, 3);
+        pager.layout(area);
+        pager.handle(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
+        pager.layout(area);
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release(&mut pager, (2, 0)), "def");
+        send(&mut pager, Down(Left), (0, 0));
+        pager.update(update(0, "new"));
+        send(&mut pager, Up(Left), (1, 0));
+    }
+
+    #[test]
+    fn wheel_during_drag_keeps_the_anchor_even_when_it_scrolls_offscreen() {
+        let mut pager = numbered();
+        pager.layout(Rect::new(0, 0, 32, 4));
+        send(&mut pager, ScrollUp, (0, 0));
+        send(&mut pager, Down(Left), (11, 1));
+        send(&mut pager, ScrollDown, (11, 1));
+        send(&mut pager, ScrollDown, (11, 1));
+        assert_eq!(release(&mut pager, (11, 1)), "2\n3\n4\n5\n6\n7\n8");
+        send(&mut pager, ScrollUp, (0, 0));
+        assert!(pager.selection.is_none());
+        assert!(pager.notice.is_none());
+    }
+
+    #[test]
+    fn wheel_reaches_both_edges_and_scrolls_help_independently() {
+        let mut pager = numbered();
+        pager.layout(Rect::new(0, 0, 32, 4));
+        for (kind, top) in [
+            (ScrollUp, -3),
+            (ScrollUp, -6),
+            (ScrollUp, -8),
+            (ScrollDown, -5),
+        ] {
+            send(&mut pager, kind, (0, 0));
+            assert_eq!(pager.top, top);
+        }
+        for pos in [(0, 0), (10, 2), (11, 3), (32, 1)] {
+            send(&mut pager, Down(Left), pos);
+            send(&mut pager, Up(Left), (22, 2));
+        }
+        send(&mut pager, Down(Right), (22, 0));
+        send(&mut pager, Down(Left), (22, 0));
+        send(&mut pager, Up(Left), (22, 0));
+        press(&mut pager, 'F');
+        for top in [94, 97, 99] {
+            send(&mut pager, ScrollDown, (0, 0));
+            assert_eq!(pager.top, top);
+            assert!(!pager.following);
+        }
+        press(&mut pager, '?');
+        send(&mut pager, ScrollDown, (0, 0));
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(pager.help, Some(3));
+        assert_eq!(pager.top, 99);
+        assert!(pager.selection.is_none());
+    }
+}

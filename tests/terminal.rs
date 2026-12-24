@@ -282,3 +282,68 @@ fn missing_and_failing_delta_restore_the_terminal() {
         "{failed}"
     );
 }
+
+#[test]
+fn mouse_drag_copies_on_release_and_reports_clipboard_errors() {
+    let dir = tempdir().unwrap();
+    let helper = dir.path().join(if cfg!(target_os = "macos") {
+        "pbcopy"
+    } else {
+        "xclip"
+    });
+    let clip = dir.path().join("clipboard");
+    let mut file = NamedTempFile::new().unwrap();
+    writeln!(file, "abcdef").unwrap();
+
+    for (script, expected) in [
+        (Some(r#"/bin/cat > "$TEST_CLIP""#), "Copied"),
+        (Some("exit 23"), "exited with"),
+        (None, "Copy failed"),
+    ] {
+        if let Some(body) = script {
+            fs::write(&helper, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o755)).unwrap();
+        } else {
+            fs::remove_file(&helper).unwrap();
+        }
+        let mut term = Terminal::start(
+            flowless()
+                .env("PATH", dir.path())
+                .env_remove("WAYLAND_DISPLAY")
+                .env("TEST_CLIP", &clip)
+                .arg("--no-color")
+                .arg(file.path()),
+        );
+        term.expect("abcdef");
+        term.pty
+            .write_all(b"\x1b[<35;1;1M\x1b[<0;2;1M\x1b[<32;4;1M\x1b[<0;4;1m")
+            .unwrap();
+        term.expect(expected);
+        if expected == "Copied" {
+            assert_eq!(fs::read_to_string(&clip).unwrap(), "bcd");
+            assert!(term.parser.screen().cell(0, 1).unwrap().inverse());
+        }
+        term.key(b'g');
+        term.expect("flowless");
+        term.key(b'q');
+        let output = term.finish(true);
+        assert!(output.contains("\x1b[?1006h") && output.contains("\x1b[?1006l"));
+    }
+}
+
+#[test]
+fn mouse_wheel_shows_padding_at_both_edges() {
+    let mut file = NamedTempFile::new().unwrap();
+    for n in 1..=8 {
+        writeln!(file, "row{n}").unwrap();
+    }
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect("1–8 / 8");
+    term.pty.write_all(b"\x1b[<64;1;1M").unwrap();
+    term.expect("1–5 / 8");
+    assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
+    term.pty.write_all(b"\x1b[<65;1;1M\x1b[<65;1;1M").unwrap();
+    term.expect("4–8 / 8");
+    assert_eq!(term.parser.screen().cell(7, 0).unwrap().contents(), "~");
+    term.quit();
+}

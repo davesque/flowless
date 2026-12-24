@@ -8,6 +8,7 @@ use ratatui::{
         Text,
     },
 };
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 pub(super) enum Sizing {
@@ -22,7 +23,7 @@ impl Sizing {
         let mut widths: Vec<_> = document
             .lines
             .iter()
-            .map(Line::width)
+            .map(line_width)
             .filter(|&n| n > 0)
             .collect();
         let index = (widths.len() * 9).div_ceil(10).saturating_sub(1);
@@ -49,6 +50,7 @@ impl Sizing {
 
 pub(super) struct Row {
     pub(super) source: usize,
+    pub(super) offset: usize,
     pub(super) line: Line<'static>,
 }
 
@@ -112,55 +114,75 @@ impl Pager {
     }
 }
 
-// Ratatui drops tabs from styled graphemes. Expand them once before
-// sizing, wrapping or panning, with tab stops shared across styled spans.
-pub(super) fn expand_tabs(text: &mut Text<'_>) {
-    for line in &mut text.lines {
-        if !line.spans.iter().any(|span| span.content.contains('\t')) {
-            continue;
-        }
-        let mut column = 0;
-        for span in &mut line.spans {
-            if !span.content.contains('\t') {
-                column += span.width();
-                continue;
-            }
-            let mut expanded = String::new();
-            for part in span.content.split_inclusive('\t') {
-                let content = part.trim_end_matches('\t');
-                expanded.push_str(content);
-                column += content.width();
-                if part.ends_with('\t') {
-                    let spaces = 4 - column % 4;
-                    expanded.push_str(&"    "[..spaces]);
-                    column += spaces;
-                }
-            }
-            span.content = expanded.into();
-        }
+// Keep source tabs intact for copying. Ratatui filters them out before
+// rendering, so calculate their cell ranges alongside other graphemes here.
+pub(super) struct Glyph<'a> {
+    pub symbol: &'a str,
+    pub cells: std::ops::Range<usize>,
+    style: Style,
+}
+
+pub(super) fn glyphs<'a>(line: &'a Line<'_>) -> impl Iterator<Item = Glyph<'a>> {
+    let mut column = 0;
+    line.spans
+        .iter()
+        .flat_map(move |span| {
+            let style = line.style.patch(span.style);
+            span.content
+                .graphemes(true)
+                .map(move |symbol| (symbol, style))
+        })
+        .filter_map(move |(symbol, style)| {
+            let start = column;
+            column += if symbol == "\t" {
+                4 - column % 4
+            } else if symbol.contains(char::is_control) {
+                return None;
+            } else {
+                symbol.width()
+            };
+            Some(Glyph {
+                symbol,
+                cells: start..column,
+                style,
+            })
+        })
+}
+
+pub(super) fn line_width(line: &Line<'_>) -> usize {
+    if line.spans.iter().any(|span| span.content.contains('\t')) {
+        glyphs(line).last().map_or(0, |glyph| glyph.cells.end)
+    } else {
+        line.width()
     }
 }
 
 fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'_>, width: usize) {
-    let mut used = 0;
+    let mut offset = 0;
     let mut output = Line::default();
-    for glyph in line.styled_graphemes(Style::default()) {
-        let symbol = glyph.symbol;
-        if used + symbol.width() > width && used > 0 {
-            rows.push(Row {
-                source,
-                line: std::mem::take(&mut output),
-            });
-            used = 0;
-        }
-        used += symbol.width();
-        match output.spans.last_mut() {
-            Some(last) if last.style == glyph.style => last.content.to_mut().push_str(symbol),
-            _ => output.push_span(Span::styled(symbol.to_owned(), glyph.style)),
+    for glyph in glyphs(line) {
+        let tab = glyph.symbol == "\t";
+        let count = if tab { glyph.cells.len() } else { 1 };
+        let symbol = if tab { " " } else { glyph.symbol };
+        for i in 0..count {
+            let start = glyph.cells.start + i;
+            if start > offset && start - offset + symbol.width() > width {
+                rows.push(Row {
+                    source,
+                    offset,
+                    line: std::mem::take(&mut output),
+                });
+                offset = start;
+            }
+            match output.spans.last_mut() {
+                Some(last) if last.style == glyph.style => last.content.to_mut().push_str(symbol),
+                _ => output.push_span(Span::styled(symbol.to_owned(), glyph.style)),
+            }
         }
     }
     rows.push(Row {
         source,
+        offset,
         line: output,
     });
 }

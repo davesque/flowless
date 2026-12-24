@@ -1,3 +1,4 @@
+mod clipboard;
 mod decoder;
 mod highlight;
 mod input;
@@ -166,9 +167,11 @@ fn main() -> io::Result<()> {
     };
 
     let mut terminal = ratatui::try_init()?;
-    let result = run(&mut terminal, &options, input, bytes);
+    let result = crossterm::execute!(io::stdout(), event::EnableMouseCapture)
+        .and_then(|()| run(&mut terminal, &options, input, bytes));
+    let cleanup = crossterm::execute!(io::stdout(), event::DisableMouseCapture);
     ratatui::restore();
-    result
+    result.and(cleanup)
 }
 
 fn run(
@@ -202,19 +205,25 @@ fn run(
                 pager.draw(frame);
                 if mode == ColorMode::Never {
                     let area = frame.area();
-                    frame
-                        .buffer_mut()
-                        .set_style(area, ratatui::style::Style::reset());
+                    frame.buffer_mut().set_style(
+                        area,
+                        ratatui::style::Style::default()
+                            .fg(ratatui::style::Color::Reset)
+                            .bg(ratatui::style::Color::Reset),
+                    );
                 }
             })?;
         }
         redraw = !active || event::poll(Duration::from_millis(100))?;
-        if redraw
-            && let Event::Key(key) = event::read()?
-            && key.kind != KeyEventKind::Release
-            && !pager.handle(key)
-        {
-            return Ok(());
+        if redraw {
+            match event::read()? {
+                Event::Key(key) if key.kind != KeyEventKind::Release && !pager.handle(key) => {
+                    return Ok(());
+                }
+                Event::Mouse(mouse) if mouse.kind == event::MouseEventKind::Moved => redraw = false,
+                Event::Mouse(mouse) => pager.mouse(mouse, clipboard::copy),
+                _ => {}
+            }
         }
         if input.active(pager.following) {
             input.update(&mut bytes)?;

@@ -410,6 +410,7 @@ dependencies = [
  "syntect",
  "tempfile",
  "two-face",
+ "unicode-segmentation",
  "unicode-width",
  "vt100",
 ]

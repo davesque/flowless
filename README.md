@@ -55,6 +55,19 @@ wrapped continuations.
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
 
+## Select and scroll with the mouse
+
+Drag with the left mouse button and release to copy. Selection follows the
+text down each column and into the next. Copies keep tabs and original line
+breaks and omit soft wraps, column dividers, colors, and `~` markers.
+Click to clear the highlight.
+
+Flowless uses `pbcopy` on macOS, `clip.exe` on Windows, `wl-copy` on
+Wayland, and `xclip` on X11. The status bar shows whether the copy succeeded.
+
+Each wheel step scrolls three display rows. You can scroll past either
+end without enabling any options. Scrolling pauses follow mode.
+
 ## Position code near the start or end
 
 Press `G` then `E` to leave five rows below the file, or `g` then `Y` to leave

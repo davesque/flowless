@@ -1,5 +1,7 @@
 mod layout;
 mod render;
+mod selection;
+use selection::Selection;
 #[cfg(test)]
 mod tests;
 
@@ -33,11 +35,12 @@ pub struct Pager {
     left: usize,
     help: Option<usize>,
     rows: Vec<Row>,
+    selection: Option<Selection>,
+    notice: Option<String>,
 }
 
 impl Pager {
-    pub fn new(mut document: Text<'static>, requested: Option<u16>) -> Self {
-        layout::expand_tabs(&mut document);
+    pub fn new(document: Text<'static>, requested: Option<u16>) -> Self {
         Self {
             sizing: requested.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
             document,
@@ -52,12 +55,17 @@ impl Pager {
             left: 0,
             help: None,
             rows: Vec::new(),
+            selection: None,
+            notice: None,
         }
     }
 
-    pub fn update(&mut self, mut update: DocumentUpdate) {
-        layout::expand_tabs(&mut update.text);
+    pub fn update(&mut self, update: DocumentUpdate) {
         let start = update.from_line;
+        if self.selection.is_some_and(|s| s.last_line() >= start) {
+            self.selection = None;
+            self.notice = None;
+        }
         self.document.lines.truncate(start);
         self.document.lines.extend(update.text.lines);
         if start == 0 && matches!(self.sizing, Sizing::Auto { .. }) {
@@ -123,7 +131,7 @@ impl Pager {
             if !self.chop {
                 if !self
                     .visible()
-                    .any(|row| self.document.lines[row.source].width() > width)
+                    .any(|row| layout::line_width(&self.document.lines[row.source]) > width)
                 {
                     return;
                 }
@@ -136,6 +144,8 @@ impl Pager {
     }
 
     pub fn handle(&mut self, key: KeyEvent) -> bool {
+        self.selection = None;
+        self.notice = None;
         let screen = self.capacity();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (screen / 2).max(1);
