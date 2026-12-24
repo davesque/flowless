@@ -42,13 +42,15 @@ pub fn delta(input: &[u8]) -> io::Result<Vec<u8>> {
     thread::scope(|scope| {
         let writer = scope.spawn(move || pipe.write_all(input));
         let output = child.wait_with_output()?;
-        writer.join().expect("delta input thread")?;
+        // An early exit can also cause BrokenPipe. Report Delta's status first.
+        let written = writer.join().expect("delta input thread");
         if !output.status.success() {
             return Err(io::Error::other(format!(
                 "delta exited with {}",
                 output.status
             )));
         }
+        written?;
         Ok(output.stdout)
     })
 }

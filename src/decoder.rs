@@ -222,6 +222,16 @@ mod tests {
     }
 
     #[test]
+    fn malformed_utf8_does_not_discard_later_lines() {
+        let mut decoder = Decoder::default().with_syntax(Syntax::Detect);
+        let update = decoder
+            .refresh(b"bad\xffdata\nnext", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.text.to_string(), "bad�data\nnext");
+    }
+
+    #[test]
     fn truncation_resets_style_and_partial_line() {
         let mut decoder = Decoder::new(ColorMode::Auto);
         let original = b"\x1b[31mred\npartial";

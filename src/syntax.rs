@@ -221,4 +221,14 @@ mod tests {
             "{spans:?}"
         );
     }
+
+    #[test]
+    fn oversized_line_is_preserved_and_next_line_still_gets_colors() {
+        let mut source = Source::new(language("rs").unwrap());
+        let long = "/*".repeat(8193);
+        let text = source.highlight(&format!("{long}\nfn main() {{}}"));
+        assert_eq!(text.lines[0], Line::from(long));
+        assert_eq!(text.lines[1].to_string(), "fn main() {}");
+        assert!(text.lines[1].spans.len() > 1);
+    }
 }

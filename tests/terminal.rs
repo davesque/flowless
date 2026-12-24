@@ -1,0 +1,284 @@
+#![cfg(unix)]
+
+use pty_process::{
+    Size,
+    blocking::{
+        self,
+        Command,
+        Pty,
+    },
+};
+use rustix::fs::{
+    OFlags,
+    fcntl_getfl,
+    fcntl_setfl,
+};
+use std::{
+    fs,
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    os::unix::fs::PermissionsExt,
+    process::{
+        Child,
+        Stdio,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+use tempfile::{
+    NamedTempFile,
+    tempdir,
+};
+use vt100::{
+    Color,
+    Parser,
+};
+
+const ROWS: u16 = 9;
+
+fn flowless() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_flowless"))
+        .env("TERM", "xterm-256color")
+        .env_remove("NO_COLOR")
+}
+
+struct Terminal {
+    child: Child,
+    pty: Pty,
+    parser: Parser,
+    output: Vec<u8>,
+}
+
+impl Terminal {
+    fn start(command: Command) -> Self {
+        let (pty, pts) = blocking::open().unwrap();
+        fcntl_setfl(&pty, fcntl_getfl(&pty).unwrap() | OFlags::NONBLOCK).unwrap();
+        pty.resize(Size::new(ROWS, 100)).unwrap();
+        Self {
+            child: command.spawn(pts).unwrap(),
+            pty,
+            parser: Parser::new(ROWS.try_into().unwrap(), 100.try_into().unwrap(), 0),
+            output: Vec::new(),
+        }
+    }
+
+    fn resize(&mut self, width: u16) {
+        self.parser
+            .set_size(ROWS.try_into().unwrap(), width.try_into().unwrap());
+        self.pty.resize(Size::new(ROWS, width)).unwrap();
+    }
+
+    fn key(&mut self, key: u8) {
+        self.pty.write_all(&[key]).unwrap();
+    }
+
+    // Read incremental terminal updates until the expected screen or process exit.
+    fn wait(&mut self, expected: Option<&str>) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut buf = [0; 8192];
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "waiting for {expected:?}, screen: {}",
+                self.parser.screen().contents()
+            );
+            match self.pty.read(&mut buf) {
+                Ok(n) if n > 0 => {
+                    self.parser.process(&buf[..n]);
+                    self.output.extend_from_slice(&buf[..n]);
+                    if expected.is_some_and(|s| self.parser.screen().contents().contains(s)) {
+                        return;
+                    }
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                    continue;
+                }
+                // Linux reports EIO on the master after the slave closes.
+                Err(e) if e.raw_os_error() == Some(rustix::io::Errno::IO.raw_os_error()) => {}
+                Ok(_) => {}
+                Err(e) => panic!("reading terminal: {e}"),
+            }
+            if let Some(status) = self.child.try_wait().unwrap() {
+                assert!(
+                    expected.is_none(),
+                    "exited {status} waiting for {expected:?}: {}",
+                    String::from_utf8_lossy(&self.output)
+                );
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn expect(&mut self, text: &str) {
+        self.wait(Some(text));
+    }
+
+    fn finish(mut self, success: bool) -> String {
+        self.wait(None);
+        let output = String::from_utf8_lossy(&self.output).into_owned();
+        assert_eq!(self.child.wait().unwrap().success(), success, "{output}");
+        assert!(
+            output.contains("\x1b[?1049h") && !self.parser.screen().alternate_screen(),
+            "{output}"
+        );
+        output
+    }
+
+    fn quit(mut self) {
+        self.key(b'q');
+        self.finish(true);
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[test]
+fn keys_and_resize_reflow_the_screen() {
+    let mut file = NamedTempFile::new().unwrap();
+    for n in 1..=100 {
+        writeln!(file, "row{n:03}").unwrap();
+    }
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect("1–8 / 100   1 cols");
+    term.resize(200);
+    term.expect("1–24 / 100   3 cols");
+    term.key(b'K');
+    term.expect("1–23 / 100");
+    assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
+    term.key(b'G');
+    term.expect("77–100 / 100");
+    term.key(b'E');
+    term.expect("82–100 / 100");
+    term.resize(130);
+    term.expect("82–97 / 100   2 cols");
+    term.quit();
+}
+
+#[test]
+fn follow_pauses_catches_up_and_handles_truncation() {
+    let mut file = NamedTempFile::new().unwrap();
+    let mut term = Terminal::start(flowless().arg("+F").arg(file.path()));
+    term.expect("FOLLOW");
+    writeln!(file, "alpha").unwrap();
+    term.expect("alpha");
+    term.key(3);
+    term.expect("flowless");
+    writeln!(file, "bravo").unwrap();
+    term.key(b'F');
+    term.expect("bravo");
+    fs::write(file.path(), "new\n").unwrap();
+    term.expect("new");
+    term.key(24);
+    term.expect("flowless");
+    assert!(!term.parser.screen().contents().contains("bravo"));
+    term.quit();
+}
+
+#[test]
+fn keyboard_works_while_stdin_is_open() {
+    let mut term = Terminal::start(flowless().arg("-F").stdin(Stdio::piped()));
+    let mut pipe = term.child.stdin.take().unwrap();
+    term.expect("FOLLOW");
+    pipe.write_all(b"hello\n\x1b[3").unwrap();
+    term.expect("hello");
+    term.key(3);
+    term.expect("flowless");
+    pipe.write_all(b"1mthere\x1b[0m\n").unwrap();
+    term.expect("there");
+    assert_ne!(
+        term.parser.screen().cell(1, 0).unwrap().fgcolor(),
+        Color::Default
+    );
+    term.quit();
+}
+
+#[test]
+fn file_syntax_and_color_overrides_render_in_the_terminal() {
+    let file = NamedTempFile::with_suffix(".rs").unwrap();
+    fs::write(file.path(), "fn main() {}\n").unwrap();
+    for (flags, colored) in [
+        (&[][..], true),
+        (&["-R"][..], false),
+        (&["--no-color"][..], false),
+    ] {
+        let mut term = Terminal::start(flowless().args(flags).arg(file.path()));
+        term.expect("flowless");
+        let screen = term.parser.screen();
+        assert!(screen.contents().contains("fn main() {}"));
+        assert_eq!(
+            screen.cell(0, 3).unwrap().fgcolor() != Color::Default,
+            colored
+        );
+        term.quit();
+    }
+}
+
+#[test]
+fn empty_pipe_and_empty_device_exit_cleanly() {
+    let mut term = Terminal::start(flowless().stdin(Stdio::piped()));
+    drop(term.child.stdin.take());
+    term.finish(true);
+    Terminal::start(flowless().arg("/dev/null")).finish(true);
+}
+
+#[test]
+fn piped_syntax_is_opt_in() {
+    for (flags, colored) in [
+        (&[][..], false),
+        (&["--detect-syntax"][..], true),
+        (&["-l", "rust"][..], true),
+    ] {
+        let mut term = Terminal::start(flowless().args(flags).stdin(Stdio::piped()));
+        term.child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"fn main() {}\n")
+            .unwrap();
+        term.expect("fn main() {}");
+        assert_eq!(
+            term.parser.screen().cell(0, 3).unwrap().fgcolor() != Color::Default,
+            colored
+        );
+        term.quit();
+    }
+}
+
+#[test]
+fn missing_and_failing_delta_restore_the_terminal() {
+    let dir = tempdir().unwrap();
+    let mut patch = NamedTempFile::new().unwrap();
+    writeln!(patch, "diff --git a/demo b/demo").unwrap();
+    let command = || flowless().env("PATH", dir.path()).arg(patch.path());
+    let mut term = Terminal::start(command());
+    term.expect("diff --git a/demo b/demo");
+    term.quit();
+
+    let missing = Terminal::start(command().arg("--diff")).finish(false);
+    assert!(missing.contains("delta failed"), "{missing}");
+    let delta = dir.path().join("delta");
+    fs::write(&delta, "#!/bin/sh\nexit 42\n").unwrap();
+    fs::set_permissions(&delta, fs::Permissions::from_mode(0o755)).unwrap();
+    // An early exit can close stdin while the parent is still writing.
+    patch.as_file().write_all(&vec![b'x'; 1024 * 1024]).unwrap();
+    let failed = Terminal::start(command()).finish(false);
+    assert!(
+        failed.contains("delta exited with") && failed.contains("42"),
+        "{failed}"
+    );
+}

@@ -112,16 +112,40 @@ impl Pager {
     }
 }
 
+// Ratatui drops tabs from styled graphemes. Expand them once before
+// sizing, wrapping or panning, with tab stops shared across styled spans.
+pub(super) fn expand_tabs(text: &mut Text<'_>) {
+    for line in &mut text.lines {
+        if !line.spans.iter().any(|span| span.content.contains('\t')) {
+            continue;
+        }
+        let mut column = 0;
+        for span in &mut line.spans {
+            if !span.content.contains('\t') {
+                column += span.width();
+                continue;
+            }
+            let mut expanded = String::new();
+            for part in span.content.split_inclusive('\t') {
+                let content = part.trim_end_matches('\t');
+                expanded.push_str(content);
+                column += content.width();
+                if part.ends_with('\t') {
+                    let spaces = 4 - column % 4;
+                    expanded.push_str(&"    "[..spaces]);
+                    column += spaces;
+                }
+            }
+            span.content = expanded.into();
+        }
+    }
+}
+
 fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'_>, width: usize) {
     let mut used = 0;
     let mut output = Line::default();
     for glyph in line.styled_graphemes(Style::default()) {
-        let mut symbol = glyph.symbol;
-        if symbol == "\t" {
-            symbol = &"    "[..(4 - used % 4).min(width)];
-        } else if symbol.chars().any(char::is_control) {
-            continue;
-        }
+        let symbol = glyph.symbol;
         if used + symbol.width() > width && used > 0 {
             rows.push(Row {
                 source,

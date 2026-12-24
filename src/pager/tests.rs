@@ -190,6 +190,10 @@ fn help_scrolls_independently_and_returns_to_the_same_row() {
     press(&mut pager, 'j');
     let frame = screen.draw(|f| pager.draw(f)).unwrap();
     assert_eq!(frame.buffer[(1, 0)].symbol(), "e");
+    press(&mut pager, 'k');
+    press(&mut pager, 'k');
+    press(&mut pager, 'x');
+    assert_eq!(pager.help, Some(0));
     assert!(press(&mut pager, 'q'));
     assert_eq!(pager.help, None);
     assert_eq!(pager.top, 5);
@@ -445,4 +449,35 @@ fn uppercase_steps_stop_at_one_visible_row_and_pause_following() {
     press(&mut pager, 'Y');
     assert_eq!(pager.visible_range(), 0..1);
     assert_eq!(pager.top, -8);
+}
+
+#[test]
+fn short_lines_ignore_pan_and_control_characters() {
+    let mut pager = Pager::new(Text::from("a\tb\x07c"), Some(1));
+    pager.layout(Rect::new(0, 0, 20, 3));
+    assert_eq!(pager.rows[0].line.to_string(), "a   bc");
+    pager.handle(KeyCode::Right.into());
+    assert!(!pager.chop);
+    assert_eq!(pager.left, 0);
+}
+
+#[test]
+fn ctrl_c_quits_outside_follow_mode_even_in_help() {
+    let mut pager = numbered();
+    let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert!(press(&mut pager, 'x'));
+    assert!(!pager.handle(interrupt));
+    press(&mut pager, '?');
+    assert!(!pager.handle(interrupt));
+}
+
+#[test]
+fn tab_stops_span_colors_and_wide_glyphs_before_wrapping() {
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.layout(Rect::new(0, 0, 4, 5));
+    let text = "界\x1b[31m\tR\t\tX".as_bytes().into_text().unwrap();
+    pager.update(DocumentUpdate { from_line: 0, text });
+    let rows: Vec<_> = pager.visible().map(|row| row.line.to_string()).collect();
+    assert_eq!(rows, ["界  ", "R   ", "    ", "X"]);
+    assert_eq!(pager.rows[1].line.spans[0].style.fg, Some(Color::Red));
 }

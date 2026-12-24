@@ -36,7 +36,8 @@ pub struct Pager {
 }
 
 impl Pager {
-    pub fn new(document: Text<'static>, requested: Option<u16>) -> Self {
+    pub fn new(mut document: Text<'static>, requested: Option<u16>) -> Self {
+        layout::expand_tabs(&mut document);
         Self {
             sizing: requested.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
             document,
@@ -54,7 +55,8 @@ impl Pager {
         }
     }
 
-    pub fn update(&mut self, update: DocumentUpdate) {
+    pub fn update(&mut self, mut update: DocumentUpdate) {
+        layout::expand_tabs(&mut update.text);
         let start = update.from_line;
         self.document.lines.truncate(start);
         self.document.lines.extend(update.text.lines);

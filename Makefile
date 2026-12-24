@@ -36,3 +36,11 @@ test-diff:
 .PHONY: bench
 bench:
 	cargo test --locked --release --bin flowless benchmark_stream -- --ignored --nocapture
+
+.PHONY: test-terminal
+test-terminal:
+	cargo test --locked --test terminal
+
+.PHONY: coverage
+coverage:
+	python3 scripts/coverage.py

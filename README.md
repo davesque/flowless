@@ -145,6 +145,24 @@ Run `make check` for a quick build check, `make format` to format the code,
 and `make lint` and `make test` for the standard checks. Run `make test-diff`
 with Delta installed to check highlighting.
 
+On macOS and Linux, `make test` includes interactive tests in isolated
+pseudo-terminals. Run just those tests with `make test-terminal`. They
+need access to a controlling terminal (`/dev/tty`) for piped input.
+
+### Coverage
+
+Run `make coverage` to see line coverage by file and open
+[`target/coverage/index.html`](target/coverage/index.html) to inspect
+individual lines. The report excludes test code and the benchmark.
+It includes the optional Git patch tests when Delta is on your PATH.
+
+Use Python 3.9 or newer and LLVM tools matching your Rust compiler.
+With rustup, run `rustup component add llvm-tools-preview`. For other
+Rust installations, put `llvm-cov` and `llvm-profdata` on PATH or set
+`LLVM_COV` and `LLVM_PROFDATA` to the executable paths.
+
+### Benchmark
+
 Run `make bench` to time colored log updates in batches of 100 lines.
 It measures decoding and document updates, excluding layout and terminal
 drawing.

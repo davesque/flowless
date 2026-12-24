@@ -140,4 +140,33 @@ mod tests {
         assert!(matches!(input, Input::Closed));
         Ok(())
     }
+
+    #[test]
+    fn stream_retries_interrupts_and_reports_read_failures() {
+        struct Reader(usize);
+        impl Read for Reader {
+            fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+                self.0 += 1;
+                match self.0 {
+                    1 => Err(io::ErrorKind::Interrupted.into()),
+                    2 => (&b"prefix"[..]).read(target),
+                    3 => Err(io::ErrorKind::ConnectionReset.into()),
+                    _ => panic!("read after failure"),
+                }
+            }
+        }
+
+        let mut input = Input::stream(Reader(0));
+        let mut bytes = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            if let Err(error) = input.update(&mut bytes) {
+                assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+                assert_eq!(bytes, b"prefix");
+                break;
+            }
+            assert!(input.active(false) && std::time::Instant::now() < deadline);
+            thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
 }
