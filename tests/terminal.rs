@@ -284,7 +284,7 @@ fn missing_and_failing_delta_restore_the_terminal() {
 }
 
 #[test]
-fn mouse_drag_copies_on_release_and_reports_clipboard_errors() {
+fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
     let dir = tempdir().unwrap();
     let helper = dir.path().join(if cfg!(target_os = "macos") {
         "pbcopy"
@@ -318,10 +318,18 @@ fn mouse_drag_copies_on_release_and_reports_clipboard_errors() {
         term.pty
             .write_all(b"\x1b[<35;1;1M\x1b[<0;2;1M\x1b[<32;4;1M\x1b[<0;4;1m")
             .unwrap();
+        term.pty.write_all(b"\x1b[<2;3;1M\x1b[<2;3;1m").unwrap();
+        term.expect("Copy   c");
+        assert!(!clip.exists());
+        term.pty.write_all(b"\x1b[<0;5;2M\x1b[<0;5;2m").unwrap();
         term.expect(expected);
         if expected == "Copied" {
             assert_eq!(fs::read_to_string(&clip).unwrap(), "bcd");
-            assert!(term.parser.screen().cell(0, 1).unwrap().inverse());
+            fs::remove_file(&clip).unwrap();
+            let selected = term.parser.screen().cell(0, 1).unwrap();
+            assert!(selected.underline());
+            assert!(!selected.inverse());
+            assert_eq!(selected.bgcolor(), Color::Default);
         }
         term.key(b'g');
         term.expect("flowless");

@@ -33,6 +33,11 @@ use decoder::{
 
 use input::Input;
 use pager::Pager;
+use ratatui::style::{
+    Color,
+    Modifier,
+    Style,
+};
 use syntax::{
     Language,
     Syntax,
@@ -189,6 +194,9 @@ fn run(
     pager.scroll_past_start = options.scroll_past_start;
     pager.scroll_past_end = options.scroll_past_end;
     let mode = options.color_mode();
+    if mode == ColorMode::Never {
+        pager.selection_style = Style::default().add_modifier(Modifier::UNDERLINED);
+    }
     let mut decoder = Decoder::new(mode).with_syntax(options.syntax());
     let mut redraw = true;
     loop {
@@ -205,19 +213,18 @@ fn run(
                 pager.draw(frame);
                 if mode == ColorMode::Never {
                     let area = frame.area();
-                    frame.buffer_mut().set_style(
-                        area,
-                        ratatui::style::Style::default()
-                            .fg(ratatui::style::Color::Reset)
-                            .bg(ratatui::style::Color::Reset),
-                    );
+                    frame
+                        .buffer_mut()
+                        .set_style(area, Style::default().fg(Color::Reset).bg(Color::Reset));
                 }
             })?;
         }
         redraw = !active || event::poll(Duration::from_millis(100))?;
         if redraw {
             match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release && !pager.handle(key) => {
+                Event::Key(key)
+                    if key.kind != KeyEventKind::Release && !pager.key(key, clipboard::copy) =>
+                {
                     return Ok(());
                 }
                 Event::Mouse(mouse) if mouse.kind == event::MouseEventKind::Moved => redraw = false,

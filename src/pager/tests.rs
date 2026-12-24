@@ -507,13 +507,67 @@ mod mouse {
         pager.mouse(event(kind, pos), |_| panic!("unexpected copy"));
     }
 
-    fn release(pager: &mut Pager, pos: (u16, u16)) -> String {
+    fn release_and_copy(pager: &mut Pager, pos: (u16, u16)) -> String {
         let mut copied = String::new();
-        pager.mouse(event(Up(Left), pos), |text| {
+        send(pager, Up(Left), pos);
+        pager.key(KeyCode::Char('c').into(), |text| {
             copied.push_str(text);
             Ok(())
         });
         copied
+    }
+
+    #[test]
+    fn menu_stays_on_screen_and_dismissal_preserves_selection() {
+        let mut pager = Pager::new(Text::from("one\ntwo\nthree"), Some(1));
+        let mut screen = Terminal::new(TestBackend::new(16, 4)).unwrap();
+        screen.draw(|f| pager.draw(f)).unwrap();
+        send(&mut pager, Down(Left), (1, 2));
+        send(&mut pager, Up(Left), (3, 2));
+        send(&mut pager, Down(Right), (0, 1));
+        assert!(pager.menu.is_none());
+
+        send(&mut pager, Down(Right), (15, 2));
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(frame.buffer[(6, 2)].symbol(), "C");
+        send(&mut pager, Down(Left), (0, 0));
+        send(&mut pager, Up(Left), (0, 0));
+        assert!(pager.menu.is_none());
+
+        send(&mut pager, Down(Right), (1, 2));
+        assert!(pager.key(KeyCode::Esc.into(), |_| panic!("unexpected copy")));
+        assert!(pager.menu.is_none());
+        send(&mut pager, Down(Right), (1, 2));
+        let mut tiny = Terminal::new(TestBackend::new(4, 2)).unwrap();
+        let frame = tiny.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(frame.buffer[(0, 1)].symbol(), "C");
+        assert!(pager.key(KeyCode::Enter.into(), |s| {
+            assert_eq!(s, "hre");
+            Ok(())
+        }));
+        assert!(pager.menu.is_none());
+        assert_eq!(pager.notice.as_deref(), Some("Copied"));
+    }
+
+    #[test]
+    fn menu_closes_on_scroll_or_replacement_and_ctrl_c_still_quits() {
+        let mut pager = numbered();
+        pager.layout(Rect::new(0, 0, 32, 4));
+        send(&mut pager, Down(Left), (0, 0));
+        send(&mut pager, Up(Left), (0, 1));
+        send(&mut pager, Down(Right), (0, 0));
+        assert!(pager.menu.is_some());
+        send(&mut pager, ScrollUp, (0, 0));
+        assert!(pager.menu.is_none());
+        send(&mut pager, Down(Right), (11, 0));
+        assert!(pager.menu.is_some());
+        pager.update(update(0, "replacement"));
+        assert!(pager.menu.is_none());
+        assert!(pager.key(KeyCode::Char('c').into(), |_| panic!("unexpected copy")));
+        assert!(!pager.key(
+            KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            |_| panic!("unexpected copy")
+        ));
     }
 
     #[test]
@@ -526,21 +580,36 @@ mod mouse {
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         for y in 0..2 {
             for x in 0..9 {
-                let expected = if y == 0 {
-                    matches!(x, 2 | 3)
-                } else {
-                    matches!(x, 0..=2 | 5 | 6)
-                };
+                let expected = x != 4; // Keep the column divider clear.
                 assert_eq!(
-                    frame.buffer[(x, y)].modifier.contains(Modifier::REVERSED),
+                    frame.buffer[(x, y)].bg == Color::Rgb(55, 70, 90),
                     expected,
                     "{x},{y}"
                 );
             }
         }
         // Releasing over the divider keeps the last valid drag position.
-        assert_eq!(release(&mut pager, (4, 1)), "界cde\n\nla");
+        assert_eq!(release_and_copy(&mut pager, (4, 1)), "界cde\n\nla");
         send(&mut pager, Up(Left), (1, 0));
+    }
+
+    #[test]
+    fn selection_keeps_syntax_colors_and_restores_the_original_background() {
+        let mut pager = Pager::new("\x1b[32;41mcode".into_text().unwrap(), Some(1));
+        let mut screen = Terminal::new(TestBackend::new(8, 2)).unwrap();
+        screen.draw(|f| pager.draw(f)).unwrap();
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release_and_copy(&mut pager, (1, 0)), "co");
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        let cell = &frame.buffer[(0, 0)];
+        assert_eq!(cell.fg, Color::Green);
+        assert!(!cell.modifier.contains(Modifier::REVERSED));
+        assert_eq!(cell.bg, Color::Rgb(55, 70, 90));
+        assert_eq!(cell.bg, frame.buffer[(7, 0)].bg);
+
+        send(&mut pager, Down(Left), (2, 0));
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(frame.buffer[(0, 0)].bg, Color::Red);
     }
 
     #[test]
@@ -548,9 +617,9 @@ mod mouse {
         let mut pager = Pager::new("a\t\x1b[31me\u{301}x!界".into_text().unwrap(), Some(1));
         pager.layout(Rect::new(0, 0, 4, 5));
         send(&mut pager, Down(Left), (2, 0));
-        assert_eq!(release(&mut pager, (3, 1)), "\te\u{301}x!");
+        assert_eq!(release_and_copy(&mut pager, (3, 1)), "\te\u{301}x!");
         send(&mut pager, Down(Left), (0, 0));
-        assert_eq!(release(&mut pager, (0, 2)), "a\te\u{301}x!界");
+        assert_eq!(release_and_copy(&mut pager, (0, 2)), "a\te\u{301}x!界");
     }
 
     #[test]
@@ -561,7 +630,7 @@ mod mouse {
         pager.handle(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         pager.layout(area);
         send(&mut pager, Down(Left), (0, 0));
-        assert_eq!(release(&mut pager, (2, 0)), "def");
+        assert_eq!(release_and_copy(&mut pager, (2, 0)), "def");
         send(&mut pager, Down(Left), (0, 0));
         pager.update(update(0, "new"));
         send(&mut pager, Up(Left), (1, 0));
@@ -575,10 +644,30 @@ mod mouse {
         send(&mut pager, Down(Left), (11, 1));
         send(&mut pager, ScrollDown, (11, 1));
         send(&mut pager, ScrollDown, (11, 1));
-        assert_eq!(release(&mut pager, (11, 1)), "2\n3\n4\n5\n6\n7\n8");
+        assert_eq!(release_and_copy(&mut pager, (11, 1)), "2\n3\n4\n5\n6\n7\n8");
         send(&mut pager, ScrollUp, (0, 0));
-        assert!(pager.selection.is_none());
+        assert!(pager.selection.unwrap().highlights(1));
         assert!(pager.notice.is_none());
+    }
+
+    #[test]
+    fn highlight_follows_the_whole_source_line_through_scroll_and_reflow() {
+        let mut pager = Pager::new(Text::from("before\nabcdefghij\nafter"), Some(1));
+        pager.layout(Rect::new(0, 0, 12, 5));
+        send(&mut pager, Down(Left), (5, 1));
+        assert_eq!(release_and_copy(&mut pager, (6, 1)), "fg");
+        press(&mut pager, 'J');
+
+        let mut screen = Terminal::new(TestBackend::new(4, 6)).unwrap();
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        for y in 0..5 {
+            for x in 0..4 {
+                assert_eq!(frame.buffer[(x, y)].bg == Color::Rgb(55, 70, 90), y < 3);
+            }
+        }
+        send(&mut pager, Down(Left), (0, 0));
+        send(&mut pager, Up(Left), (0, 0));
+        assert!(pager.selection.is_none());
     }
 
     #[test]

@@ -4,9 +4,16 @@ use std::{
 };
 
 use crossterm::event::{
+    KeyCode,
+    KeyEvent,
     MouseButton,
     MouseEvent,
     MouseEventKind,
+};
+
+use ratatui::layout::{
+    Position,
+    Rect,
 };
 
 use super::{
@@ -34,12 +41,14 @@ impl Selection {
         self.anchor.max(self.head).line
     }
 
-    pub(super) fn cells(self, line: usize) -> Range<usize> {
+    pub(super) fn highlights(self, line: usize) -> bool {
+        self.anchor != self.head
+            && (self.anchor.min(self.head).line..=self.last_line()).contains(&line)
+    }
+
+    fn cells(self, line: usize) -> Range<usize> {
         let first = self.anchor.min(self.head);
         let last = self.anchor.max(self.head);
-        if self.anchor == self.head || line < first.line || line > last.line {
-            return 0..0;
-        }
         let start = if line == first.line { first.start } else { 0 };
         let end = if line == last.line {
             last.end
@@ -98,9 +107,34 @@ impl Pager {
         })
     }
 
+    fn copy_selection(&mut self, copy: impl FnOnce(&str) -> io::Result<()>) {
+        if let Some(selection) = self.selection.filter(|s| !s.dragging) {
+            self.notice = Some(match copy(&selection.text(self)) {
+                Ok(()) => "Copied".into(),
+                Err(error) => format!("Copy failed: {error}"),
+            });
+        }
+    }
+
+    pub fn key(&mut self, key: KeyEvent, copy: impl FnOnce(&str) -> io::Result<()>) -> bool {
+        let menu_open = self.menu.take().is_some();
+        if menu_open && key.code == KeyCode::Esc {
+            return true;
+        }
+        if self.help.is_none()
+            && key.modifiers.is_empty()
+            && (key.code == KeyCode::Char('c') || (menu_open && key.code == KeyCode::Enter))
+        {
+            self.copy_selection(copy);
+            return true;
+        }
+        self.handle(key)
+    }
+
     pub fn mouse(&mut self, event: MouseEvent, copy: impl FnOnce(&str) -> io::Result<()>) {
         use MouseEventKind::*;
         if matches!(event.kind, ScrollUp | ScrollDown) {
+            self.menu = None;
             let step = if event.kind == ScrollDown { 3 } else { -3 };
             if let Some(scroll) = &mut self.help {
                 *scroll = scroll.saturating_add_signed(step);
@@ -108,7 +142,6 @@ impl Pager {
                 self.top += step;
                 self.clamp_top();
                 self.following = false;
-                self.selection = self.selection.filter(|s| s.dragging);
                 self.notice = None;
             }
             return;
@@ -117,7 +150,21 @@ impl Pager {
             return;
         }
         match event.kind {
+            Down(MouseButton::Right) => {
+                self.notice = None;
+                self.menu = self
+                    .selection
+                    .filter(|s| !s.dragging)
+                    .filter(|s| self.point(event).is_some_and(|p| s.highlights(p.line)))
+                    .map(|_| Rect::new(event.column, event.row, 10, 1));
+            }
             Down(MouseButton::Left) => {
+                if let Some(action) = self.menu.take() {
+                    if action.contains(Position::new(event.column, event.row)) {
+                        self.copy_selection(copy);
+                    }
+                    return;
+                }
                 self.notice = None;
                 self.selection = self.point(event).map(|anchor| Selection {
                     anchor,
@@ -133,13 +180,8 @@ impl Pager {
                     selection.head = point;
                 }
                 selection.dragging = matches!(event.kind, Drag(_));
-                self.selection = Some(selection);
-                if !selection.dragging && selection.head != selection.anchor {
-                    self.notice = Some(match copy(&selection.text(self)) {
-                        Ok(()) => "Copied".into(),
-                        Err(error) => format!("Copy failed: {error}"),
-                    });
-                }
+                self.selection =
+                    (selection.dragging || selection.head != selection.anchor).then_some(selection);
             }
             _ => {}
         }

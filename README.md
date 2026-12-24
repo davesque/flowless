@@ -57,10 +57,14 @@ wrapped continuations.
 
 ## Select and scroll with the mouse
 
-Drag with the left mouse button and release to copy. Selection follows the
-text down each column and into the next. Copies keep tabs and original line
-breaks and omit soft wraps, column dividers, colors, and `~` markers.
-Click to clear the highlight.
+Drag with the left mouse button to highlight code without changing your
+clipboard. The highlight spans full lines and stays with the text as you
+scroll. Left-click to clear it.
+
+Right-click a highlighted line and choose **Copy**, or press `c` directly.
+Press Esc or click outside the menu to dismiss it. Only the text you drag
+over gets copied, in column order. Copies keep tabs and original line breaks
+and omit soft wraps, column dividers, colors, and `~` markers.
 
 Flowless uses `pbcopy` on macOS, `clip.exe` on Windows, `wl-copy` on
 Wayland, and `xclip` on X11. The status bar shows whether the copy succeeded.

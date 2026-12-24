@@ -15,6 +15,11 @@ use ratatui::{
         KeyEvent,
         KeyModifiers,
     },
+    layout::Rect,
+    style::{
+        Color,
+        Style,
+    },
     text::Text,
 };
 
@@ -36,6 +41,8 @@ pub struct Pager {
     help: Option<usize>,
     rows: Vec<Row>,
     selection: Option<Selection>,
+    pub selection_style: Style,
+    menu: Option<Rect>,
     notice: Option<String>,
 }
 
@@ -56,6 +63,8 @@ impl Pager {
             help: None,
             rows: Vec::new(),
             selection: None,
+            selection_style: Style::default().bg(Color::Rgb(55, 70, 90)),
+            menu: None,
             notice: None,
         }
     }
@@ -64,6 +73,7 @@ impl Pager {
         let start = update.from_line;
         if self.selection.is_some_and(|s| s.last_line() >= start) {
             self.selection = None;
+            self.menu = None;
             self.notice = None;
         }
         self.document.lines.truncate(start);
@@ -143,8 +153,7 @@ impl Pager {
         }
     }
 
-    pub fn handle(&mut self, key: KeyEvent) -> bool {
-        self.selection = None;
+    fn handle(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
         let screen = self.capacity();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);

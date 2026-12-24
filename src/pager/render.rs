@@ -4,13 +4,16 @@ use ratatui::{
     layout::Rect,
     style::{
         Color,
-        Modifier,
         Style,
         Stylize,
     },
     text::{
         Line,
         Span,
+    },
+    widgets::{
+        Block,
+        Clear,
     },
 };
 use unicode_width::UnicodeWidthStr;
@@ -56,23 +59,8 @@ impl Pager {
                     } else {
                         draw_slice(frame, rect, &row.line, self.left);
                     }
-                    if let Some(selection) = self.selection {
-                        let cells = selection.cells(row.source);
-                        let offset = row.offset + self.left;
-                        let start = cells.start.saturating_sub(offset);
-                        let end = cells
-                            .end
-                            .saturating_sub(offset)
-                            .min(row.line.width().saturating_sub(self.left))
-                            .min(self.width as usize);
-                        if start < end {
-                            let selected =
-                                Rect::new(x + start as u16, rect.y, (end - start) as u16, 1);
-                            frame.buffer_mut().set_style(
-                                selected,
-                                Style::default().add_modifier(Modifier::REVERSED),
-                            );
-                        }
+                    if self.selection.is_some_and(|s| s.highlights(row.source)) {
+                        frame.buffer_mut().set_style(rect, self.selection_style);
                     }
                 } else if overscrolled {
                     frame.render_widget("~".dark_gray(), rect);
@@ -106,6 +94,33 @@ impl Pager {
         ])
         .bg(Color::Indexed(236));
         frame.render_widget(status, Rect::new(area.x, area.bottom() - 1, area.width, 1));
+
+        if let Some(action) = &mut self.menu {
+            // Use the rendered item's bounds for hit testing, including after resize.
+            let border = area.width >= 6 && area.height >= 3;
+            let block = if border {
+                Block::bordered().border_style(Color::DarkGray)
+            } else {
+                Block::default()
+            };
+            let inset = u16::from(border);
+            let popup = Rect::new(
+                action.x.saturating_sub(inset),
+                action.y.saturating_sub(inset),
+                10 + 2 * inset,
+                1 + 2 * inset,
+            )
+            .clamp(area);
+            *action = block.inner(popup);
+            frame.render_widget(Clear, popup);
+            frame.render_widget(block, popup);
+            let label = if action.width >= 10 {
+                " Copy   c "
+            } else {
+                "Copy"
+            };
+            frame.render_widget(label.white().on_dark_gray().bold(), *action);
+        }
     }
 }
 
@@ -135,7 +150,9 @@ const HELP: &[(&str, &str)] = &[
     ("e / y", "Five rows forward / back"),
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
-    ("Left drag", "Select text and copy on release"),
+    ("Left drag", "Highlight lines and select text"),
+    ("Right-click", "Show Copy on a highlighted line"),
+    ("c", "Copy the selected text"),
     ("Wheel", "Scroll three rows, even past file edges"),
     ("h / l", "Previous / next column"),
     ("Left / Right", "Pan long lines by half a column"),
