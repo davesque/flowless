@@ -77,7 +77,30 @@ impl Selection {
 }
 
 impl Pager {
-    fn point(&self, event: MouseEvent) -> Option<Point> {
+    // Only complete source lines get a background across the column padding.
+    pub(super) fn highlight(&self, row: &layout::Row) -> Range<u16> {
+        let Some(selection) = self.selection.filter(|s| s.highlights(row.source)) else {
+            return 0..0;
+        };
+        let cells = selection.cells(row.source);
+        if cells.start == 0
+            && (cells.end == usize::MAX
+                || cells.end >= layout::line_width(&self.document.lines[row.source]))
+        {
+            return 0..self.width;
+        }
+
+        let offset = row.offset + self.left;
+        let visible = row
+            .line
+            .width()
+            .saturating_sub(self.left)
+            .min(self.width as usize);
+        let clip = |cell: usize| cell.saturating_sub(offset).min(visible) as u16;
+        clip(cells.start)..clip(cells.end)
+    }
+
+    fn hit(&self, event: MouseEvent) -> Option<(&layout::Row, u16)> {
         let stride = self.width as usize + 1;
         let col = event.column as usize / stride;
         let x = event.column as usize % stride;
@@ -86,6 +109,12 @@ impl Pager {
         }
         let index = self.top + col as isize * self.height as isize + event.row as isize;
         let row = self.rows.get(usize::try_from(index).ok()?)?;
+        Some((row, x as u16))
+    }
+
+    fn point(&self, event: MouseEvent) -> Option<Point> {
+        let (row, x) = self.hit(event)?;
+        let x = usize::from(x);
         let line = row.source;
         let width = row.line.width();
         if self.left + x >= width {
@@ -155,7 +184,10 @@ impl Pager {
                 self.menu = self
                     .selection
                     .filter(|s| !s.dragging)
-                    .filter(|s| self.point(event).is_some_and(|p| s.highlights(p.line)))
+                    .filter(|_| {
+                        self.hit(event)
+                            .is_some_and(|(row, x)| self.highlight(row).contains(&x))
+                    })
                     .map(|_| Rect::new(event.column, event.row, 10, 1));
             }
             Down(MouseButton::Left) => {

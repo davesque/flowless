@@ -528,6 +528,10 @@ mod mouse {
         assert!(pager.menu.is_none());
 
         send(&mut pager, Down(Right), (15, 2));
+        assert!(pager.menu.is_none());
+        send(&mut pager, Down(Left), (0, 2));
+        send(&mut pager, Up(Left), (4, 2));
+        send(&mut pager, Down(Right), (15, 2));
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         assert_eq!(frame.buffer[(6, 2)].symbol(), "C");
         send(&mut pager, Down(Left), (0, 0));
@@ -542,7 +546,7 @@ mod mouse {
         let frame = tiny.draw(|f| pager.draw(f)).unwrap();
         assert_eq!(frame.buffer[(0, 1)].symbol(), "C");
         assert!(pager.key(KeyCode::Enter.into(), |s| {
-            assert_eq!(s, "hre");
+            assert_eq!(s, "three");
             Ok(())
         }));
         assert!(pager.menu.is_none());
@@ -580,7 +584,11 @@ mod mouse {
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         for y in 0..2 {
             for x in 0..9 {
-                let expected = x != 4; // Keep the column divider clear.
+                let expected = if y == 0 {
+                    matches!(x, 2..=3 | 5..=8)
+                } else {
+                    matches!(x, 0..=2 | 5..=6)
+                };
                 assert_eq!(
                     frame.buffer[(x, y)].bg == pager.selection_style.bg.unwrap(),
                     expected,
@@ -606,7 +614,8 @@ mod mouse {
         assert!(!cell.modifier.contains(Modifier::REVERSED));
         assert_ne!(cell.bg, Color::Reset);
         assert_eq!(cell.bg, pager.selection_style.bg.unwrap());
-        assert_eq!(cell.bg, frame.buffer[(7, 0)].bg);
+        assert_eq!(frame.buffer[(2, 0)].bg, Color::Red);
+        assert_eq!(frame.buffer[(7, 0)].bg, Color::Reset);
 
         send(&mut pager, Down(Left), (2, 0));
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
@@ -632,6 +641,7 @@ mod mouse {
         pager.layout(area);
         send(&mut pager, Down(Left), (0, 0));
         assert_eq!(release_and_copy(&mut pager, (2, 0)), "def");
+        assert_eq!(pager.highlight(&pager.rows[0]), 0..3);
         send(&mut pager, Down(Left), (0, 0));
         pager.update(update(0, "new"));
         send(&mut pager, Up(Left), (1, 0));
@@ -652,7 +662,22 @@ mod mouse {
     }
 
     #[test]
-    fn highlight_follows_the_whole_source_line_through_scroll_and_reflow() {
+    fn padding_lights_up_only_when_drag_covers_the_entire_line() {
+        let mut pager = Pager::new(Text::from("first\nmid\nlast"), Some(1));
+        pager.layout(Rect::new(0, 0, 10, 4));
+        send(&mut pager, Down(Left), (2, 0));
+        send(&mut pager, Drag(Left), (1, 2));
+        assert_eq!(pager.highlight(&pager.rows[0]), 2..5);
+        assert_eq!(pager.highlight(&pager.rows[1]), 0..10);
+        assert_eq!(pager.highlight(&pager.rows[2]), 0..2);
+        send(&mut pager, Drag(Left), (3, 2));
+        assert_eq!(pager.highlight(&pager.rows[2]), 0..10);
+        assert_eq!(release_and_copy(&mut pager, (2, 2)), "rst\nmid\nlas");
+        assert_eq!(pager.highlight(&pager.rows[2]), 0..3);
+    }
+
+    #[test]
+    fn partial_highlight_follows_selected_text_through_scroll_and_reflow() {
         let mut pager = Pager::new(Text::from("before\nabcdefghij\nafter"), Some(1));
         pager.layout(Rect::new(0, 0, 12, 5));
         send(&mut pager, Down(Left), (5, 1));
@@ -665,7 +690,7 @@ mod mouse {
             for x in 0..4 {
                 assert_eq!(
                     frame.buffer[(x, y)].bg == pager.selection_style.bg.unwrap(),
-                    y < 3
+                    y == 1 && matches!(x, 1 | 2)
                 );
             }
         }

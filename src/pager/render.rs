@@ -59,8 +59,15 @@ impl Pager {
                     } else {
                         draw_slice(frame, rect, &row.line, self.left);
                     }
-                    if self.selection.is_some_and(|s| s.highlights(row.source)) {
-                        frame.buffer_mut().set_style(rect, self.selection_style);
+                    let highlight = self.highlight(row);
+                    if !highlight.is_empty() {
+                        let selected = Rect::new(
+                            x + highlight.start,
+                            rect.y,
+                            highlight.end - highlight.start,
+                            1,
+                        );
+                        frame.buffer_mut().set_style(selected, self.selection_style);
                     }
                 } else if overscrolled {
                     frame.render_widget("~".dark_gray(), rect);
@@ -151,7 +158,7 @@ const HELP: &[(&str, &str)] = &[
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
     ("Left drag", "Highlight lines and select text"),
-    ("Right-click", "Show Copy on a highlighted line"),
+    ("Right-click", "Show Copy on highlighted text"),
     ("c", "Copy the selected text"),
     ("Wheel", "Scroll three rows, even past file edges"),
     ("h / l", "Previous / next column"),

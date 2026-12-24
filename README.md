@@ -58,10 +58,11 @@ wrapped continuations.
 ## Select and scroll with the mouse
 
 Drag with the left mouse button to highlight code without changing your
-clipboard. The highlight spans full lines and stays with the text as you
-scroll. Left-click to clear it.
+clipboard. Partial lines highlight just the selected characters. Select a
+whole line to extend the highlight to the edge of the column. Highlights
+stay with the text as you scroll. Left-click to clear them.
 
-Right-click a highlighted line and choose **Copy**, or press `c` directly.
+Right-click the highlight and choose **Copy**, or press `c` directly.
 Press Esc or click outside the menu to dismiss it. Only the text you drag
 over gets copied, in column order. Copies keep tabs and original line breaks
 and omit soft wraps, column dividers, colors, and `~` markers.
