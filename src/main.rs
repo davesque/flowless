@@ -1,3 +1,4 @@
+mod decoder;
 mod highlight;
 mod input;
 mod pager;
@@ -11,10 +12,12 @@ use std::{
     },
     num::NonZeroU16,
     path::PathBuf,
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
-use ansi_to_tui::IntoText;
 use clap::{
     CommandFactory,
     Parser,
@@ -23,6 +26,10 @@ use crossterm::event::{
     self,
     Event,
     KeyEventKind,
+};
+use decoder::{
+    ColorMode,
+    Decoder,
 };
 
 use input::Input;
@@ -64,13 +71,21 @@ struct Options {
 }
 
 impl Options {
-    fn auto_diff(&self) -> bool {
-        !self.preserve_color && !self.no_color && !self.diff
+    fn color_mode(&self) -> ColorMode {
+        if self.preserve_color {
+            ColorMode::Preserve
+        } else if self.diff {
+            ColorMode::Diff
+        } else if self.no_color {
+            ColorMode::Never
+        } else {
+            ColorMode::Auto
+        }
     }
 
     fn redirect(&self, mut input: impl Read) -> io::Result<()> {
         let mut output = io::stdout().lock();
-        if self.no_color {
+        if self.color_mode() == ColorMode::Never {
             io::copy(&mut input, &mut anstream::StripStream::new(output))?;
         } else {
             io::copy(&mut input, &mut output)?;
@@ -128,37 +143,29 @@ fn run(
     );
     pager.set_chop(options.chop_long_lines);
     pager.following = options.follow;
-    let mut full_parse = options.diff;
+    let mode = options.color_mode();
+    let mut decoder = Decoder::new(mode);
     let mut kept = 0;
     let mut previous_len = 0;
+    let mut last_decode = Instant::now();
     let mut redraw = true;
     loop {
         if bytes.is_empty() && matches!(input, Input::Closed) {
             return Ok(());
         }
-        if kept != bytes.len() || previous_len != bytes.len() {
-            // Reparse the unfinished line, including a split UTF-8 character.
-            // ANSI style and diff syntax can span lines, so keep their context.
-            let start = bytes[..kept]
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map_or(0, |n| n + 1);
-            let tail = &bytes[start..];
-            if kept == 0 {
-                full_parse = options.diff;
-            }
-            full_parse |= tail.contains(&0x1b)
-                || (options.auto_diff() && highlight::is_patch(&String::from_utf8_lossy(tail)));
-            let from = if full_parse { 0 } else { start };
-            let text = parse(&bytes[from..], options)?;
-            pager.update(text, from == 0, from < kept);
+        let active = input.active(pager.following);
+        let changed = kept != bytes.len() || previous_len != bytes.len();
+        if changed && !(active && decoder.should_batch(kept, bytes.len(), last_decode.elapsed())) {
+            let (text, update) = decoder.decode(&bytes, kept)?;
+            pager.update(text, update);
             previous_len = bytes.len();
+            last_decode = Instant::now();
             redraw = true;
         }
         if redraw {
             terminal.draw(|frame| {
                 pager.draw(frame);
-                if options.no_color {
+                if mode == ColorMode::Never {
                     let area = frame.area();
                     frame
                         .buffer_mut()
@@ -166,7 +173,6 @@ fn run(
                 }
             })?;
         }
-        let active = input.active(pager.following);
         redraw = !active || event::poll(Duration::from_millis(100))?;
         if redraw
             && let Event::Key(key) = event::read()?
@@ -183,37 +189,14 @@ fn run(
     }
 }
 
-fn parse(input: &[u8], options: &Options) -> io::Result<ratatui::text::Text<'static>> {
-    if input.is_empty() {
-        return Ok(ratatui::text::Text::default());
-    }
-    let mut text = String::from_utf8_lossy(input);
-    if (options.diff || options.no_color) && input.contains(&0x1b) {
-        text = anstream::adapter::strip_str(&text).to_string().into();
-    }
-    let highlighted = if options.diff || (options.auto_diff() && highlight::is_patch(&text)) {
-        match highlight::delta(text.as_bytes()) {
-            Ok(bytes) => Some(bytes),
-            Err(error) if !options.diff && error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!(
-                        "delta failed ({error}). Use --preserve-color to read the original patch."
-                    ),
-                ));
-            }
-        }
-    } else {
-        None
-    };
-    let colored = highlighted.as_deref().unwrap_or(text.as_bytes());
-    colored.into_text().map_err(io::Error::other)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ansi_to_tui::IntoText;
+
+    fn parse(input: &[u8], options: &Options) -> io::Result<ratatui::text::Text<'static>> {
+        Ok(Decoder::new(options.color_mode()).decode(input, 0)?.0)
+    }
 
     const PATCH: &str = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn old() {}\n+fn new() {}\n";
 
@@ -230,6 +213,17 @@ mod tests {
                 (!options.no_color).then_some(ratatui::style::Color::Red)
             );
         }
+    }
+
+    #[test]
+    #[ignore = "requires delta"]
+    fn delta_preserves_markers_after_split_header() {
+        let mut decoder = Decoder::new(ColorMode::Auto);
+        let bytes = PATCH.as_bytes();
+        decoder.decode(&bytes[..7], 0).unwrap();
+        let (text, update) = decoder.decode(bytes, 7).unwrap();
+        assert_eq!(update, pager::Update::Replace);
+        assert_eq!(text, highlight::delta(bytes).unwrap().into_text().unwrap());
     }
 
     #[test]

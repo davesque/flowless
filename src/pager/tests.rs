@@ -2,6 +2,9 @@ use ansi_to_tui::IntoText;
 use ratatui::{
     Terminal,
     backend::TestBackend,
+    layout::Rect,
+    style::Color,
+    text::Line,
 };
 
 use super::*;
@@ -189,13 +192,13 @@ fn follow_pins_the_last_row_until_paused_then_catches_up() {
     pager.layout(area);
     press(&mut pager, 'F');
     assert_eq!(pager.top, 70);
-    pager.update(Text::from("101\n102"), false, false);
+    pager.update(Text::from("101\n102"), Update::Append);
     pager.layout(area);
     assert_eq!(pager.top, 72);
     pager.layout(Rect::new(0, 0, 32, 10));
     assert_eq!(pager.top, 75);
     assert!(pager.handle(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    pager.update(Text::from("103"), false, false);
+    pager.update(Text::from("103"), Update::Append);
     pager.layout(Rect::new(0, 0, 32, 10));
     assert_eq!(pager.top, 75);
     press(&mut pager, 'F');
@@ -230,12 +233,12 @@ fn completing_a_partial_line_reflows_only_the_tail() {
     let area = Rect::new(0, 0, 3, 3);
     pager.layout(area);
     press(&mut pager, 'F');
-    pager.update(Text::from("two!\nend"), false, true);
+    pager.update(Text::from("two!\nend"), Update::CompleteLastLine);
     pager.layout(area);
     let lines: Vec<_> = pager.rows.iter().map(|row| row.line.to_string()).collect();
     assert_eq!(lines, ["one", "two", "!", "end"]);
     assert_eq!(pager.top, 2);
-    pager.update(Text::default(), true, false);
+    pager.update(Text::default(), Update::Replace);
     pager.layout(area);
     assert!(pager.rows.is_empty());
     assert_eq!(pager.top, 0);

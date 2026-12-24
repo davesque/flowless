@@ -95,3 +95,7 @@ you use `--no-color`, which strips ANSI escapes.
 Run `make check` for a quick build check, `make format` to format the code,
 and `make lint` and `make test` for the standard checks. Run `make test-diff`
 with Delta installed to check highlighting.
+
+Run `make bench` to time colored log updates in batches of 100 lines.
+It measures decoding and document updates, excluding layout and terminal
+drawing.

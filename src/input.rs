@@ -85,3 +85,60 @@ impl Input {
         Ok(kept)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        fs,
+        io::Write,
+    };
+
+    #[test]
+    fn follows_appends_and_rewinds_on_truncation() -> io::Result<()> {
+        let path = std::env::temp_dir().join(format!("flowless-{}-follow", std::process::id()));
+        let mut writer = File::options()
+            .create_new(true)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        let mut input = Input::File(File::open(&path)?);
+        fs::remove_file(path)?;
+
+        let mut bytes = Vec::new();
+        writer.write_all(b"first")?;
+        assert_eq!(input.update(&mut bytes)?, 0);
+        writer.write_all(b" line\n")?;
+        assert_eq!(input.update(&mut bytes)?, 5);
+        assert_eq!(bytes, b"first line\n");
+        writer.set_len(0)?;
+        writer.rewind()?;
+        writer.write_all(b"new")?;
+        assert_eq!(input.update(&mut bytes)?, 0);
+        assert_eq!(bytes, b"new");
+        writer.set_len(0)?;
+        assert_eq!(input.update(&mut bytes)?, 0);
+        assert!(bytes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn drains_chunks_in_order_before_closing() -> io::Result<()> {
+        let (tx, rx) = mpsc::channel();
+        let mut input = Input::Stream(rx);
+        let mut bytes = Vec::new();
+        tx.send(Ok(b"one".to_vec())).unwrap();
+        assert_eq!(input.update(&mut bytes)?, 0);
+        assert_eq!(input.update(&mut bytes)?, 3);
+        assert!(input.active(false));
+
+        tx.send(Ok(b" two".to_vec())).unwrap();
+        tx.send(Ok(b" three".to_vec())).unwrap();
+        drop(tx);
+        assert_eq!(input.update(&mut bytes)?, 3);
+        assert_eq!(bytes, b"one two three");
+        assert!(!input.active(true));
+        assert!(matches!(input, Input::Closed));
+        Ok(())
+    }
+}
