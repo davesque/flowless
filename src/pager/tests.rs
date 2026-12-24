@@ -277,7 +277,7 @@ fn split_input_matches_one_pass_at_every_byte() {
             let mut pager = Pager::new(Text::default(), Some(1));
             for start in (0..bytes.len()).step_by(size) {
                 let update = decoder
-                    .refresh(&bytes[..(start + size).min(bytes.len())], true)
+                    .refresh(&bytes[..(start + size).min(bytes.len())])
                     .unwrap()
                     .unwrap();
                 assert!(update.from_line <= pager.document.lines.len());
@@ -310,17 +310,17 @@ fn syntax_stream_matches_a_single_read() {
     ] {
         let bytes = input.as_bytes();
         let mut decoder = Decoder::default().with_syntax(syntax);
-        let expected = decoder.refresh(bytes, false).unwrap().unwrap().text;
+        let expected = decoder.refresh(bytes).unwrap().unwrap().text;
         let mut decoder = Decoder::default().with_syntax(syntax);
         let mut pager = Pager::new(Text::default(), Some(1));
         for end in 1..=bytes.len() {
-            pager.update(decoder.refresh(&bytes[..end], true).unwrap().unwrap());
+            pager.update(decoder.refresh(&bytes[..end]).unwrap().unwrap());
         }
         assert_eq!(pager.document, expected);
-        let reset = decoder.refresh(b"fn x() {}", true).unwrap().unwrap();
+        let reset = decoder.refresh(b"fn x() {}").unwrap().unwrap();
         let fresh = Decoder::default()
             .with_syntax(syntax)
-            .refresh(b"fn x() {}", false)
+            .refresh(b"fn x() {}")
             .unwrap()
             .unwrap();
         assert_eq!(reset.text, fresh.text);
@@ -503,7 +503,7 @@ mod mouse {
         }
     }
 
-    fn send(pager: &mut Pager, kind: MouseEventKind, pos: (u16, u16)) {
+    pub(super) fn send(pager: &mut Pager, kind: MouseEventKind, pos: (u16, u16)) {
         pager.mouse(event(kind, pos), |_| panic!("unexpected copy"));
     }
 
@@ -729,4 +729,112 @@ mod mouse {
         assert_eq!(pager.top, 99);
         assert!(pager.selection.is_none());
     }
+}
+
+#[test]
+fn deferred_syntax_matches_full_decode_after_resize_jumps_and_truncation() {
+    use crate::{
+        input::{
+            Document,
+            Input,
+        },
+        syntax::Syntax,
+    };
+    use std::io::Write;
+    let syntax = Syntax::file("demo.rs".as_ref());
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let data = format!(
+        "{}/* comment\r\n{}*/\r\nfn finish() {{}}",
+        "fn start() {}\r\n".repeat(24),
+        "fn ignored() {}\n".repeat(70)
+    );
+    file.write_all(data.as_bytes()).unwrap();
+    let mut doc = Document::open(
+        Input::File(file.reopen().unwrap()),
+        ColorMode::Auto,
+        syntax,
+        Default::default(),
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    let area = Rect::new(0, 0, 60, 9);
+    let expected = Decoder::default()
+        .with_syntax(syntax)
+        .refresh(data.as_bytes())
+        .unwrap()
+        .unwrap()
+        .text;
+    assert!(doc.refresh(&mut pager, area).unwrap());
+    assert_eq!(pager.document.lines.len(), expected.lines.len());
+    assert_eq!(pager.document.lines[0], expected.lines[0]);
+    assert_ne!(pager.document.lines[50], expected.lines[50]);
+    assert!(!doc.refresh(&mut pager, area).unwrap());
+    doc.refresh(&mut pager, Rect::new(0, 0, 60, 55)).unwrap();
+    assert_eq!(pager.document.lines[50], expected.lines[50]);
+    doc.refresh(&mut pager, area).unwrap();
+    press(&mut pager, 'G');
+    doc.refresh(&mut pager, area).unwrap();
+    assert_eq!(pager.document, expected);
+    press(&mut pager, 'g');
+    assert!(!doc.refresh(&mut pager, area).unwrap());
+    std::fs::write(file.path(), "fn new() {}\n").unwrap();
+    doc.poll(true).unwrap();
+    doc.refresh(&mut pager, area).unwrap();
+    assert_eq!(pager.document.to_string(), "fn new() {}");
+    file.as_file().set_len(0).unwrap();
+    doc.poll(true).unwrap();
+    assert!(doc.refresh(&mut pager, area).unwrap());
+    assert!(pager.document.lines.is_empty());
+}
+
+#[test]
+fn deferred_patch_pairs_changes_across_the_visible_prefix_and_keeps_selection() {
+    use crate::{
+        input::{
+            Document,
+            Input,
+        },
+        syntax::Syntax,
+    };
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    let mut doc = Document::open(
+        Input::Stream(rx),
+        ColorMode::Auto,
+        Syntax::Off,
+        Default::default(),
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    let area = Rect::new(0, 0, 60, 9);
+    let data = format!(
+        "diff --git a/x b/x\n@@ -1,22 +1,22 @@\n{}-old name\n+new name\n",
+        " hello\n".repeat(21)
+    );
+    tx.send(Ok(data.as_bytes().to_vec())).unwrap();
+    doc.poll(false).unwrap();
+    doc.refresh(&mut pager, area).unwrap();
+    use crossterm::event::{
+        MouseButton::Left,
+        MouseEventKind::{
+            Down,
+            Drag,
+            Up,
+        },
+    };
+    mouse::send(&mut pager, Down(Left), (1, 3));
+    mouse::send(&mut pager, Drag(Left), (4, 3));
+    mouse::send(&mut pager, Up(Left), (4, 3));
+    let before = pager.document.lines[23].clone();
+    press(&mut pager, 'j');
+    doc.refresh(&mut pager, area).unwrap();
+    assert_ne!(pager.document.lines[23], before);
+    assert!(pager.selection.is_some());
+    assert_eq!(
+        pager.document,
+        Decoder::default()
+            .refresh(data.as_bytes())
+            .unwrap()
+            .unwrap()
+            .text
+    );
 }

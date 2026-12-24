@@ -31,7 +31,7 @@ demo:
 
 .PHONY: test-diff
 test-diff:
-	cargo test --locked -- --ignored delta_preserves_markers
+	cargo test --locked patch
 
 .PHONY: bench
 bench:
@@ -44,3 +44,7 @@ test-terminal:
 .PHONY: coverage
 coverage:
 	python3 scripts/coverage.py
+
+.PHONY: bench-display
+bench-display:
+	cargo test --locked --release --test display -- --ignored --nocapture

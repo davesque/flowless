@@ -1,3 +1,7 @@
+use crossbeam_channel::{
+    Receiver,
+    TryRecvError,
+};
 use std::{
     fs::File,
     io::{
@@ -5,11 +9,6 @@ use std::{
         Read,
         Seek,
         Write,
-    },
-    sync::mpsc::{
-        self,
-        Receiver,
-        TryRecvError,
     },
     thread,
 };
@@ -19,13 +18,9 @@ use crate::{
         ColorMode,
         Decoder,
     },
-    highlight,
     pager::{
         Pager,
-        window::{
-            LIMIT,
-            Window,
-        },
+        window::Window,
     },
     syntax::Syntax,
 };
@@ -42,7 +37,7 @@ pub enum Input {
 impl Input {
     pub fn stream(mut reader: impl Read + Send + 'static) -> Self {
         // A blocked pipe must never prevent the terminal from handling a key.
-        let (tx, rx) = mpsc::sync_channel(16);
+        let (tx, rx) = crossbeam_channel::bounded(16);
         thread::spawn(move || {
             let mut buffer = [0; 65536];
             loop {
@@ -107,11 +102,11 @@ pub struct Document {
     input: Input,
     bytes: Vec<u8>,
     decoder: Decoder,
+    colors: Option<Box<Decoder>>,
     window: Option<Window>,
     mode: ColorMode,
     syntax: Syntax,
-    records: bool,
-    whole_patch: bool,
+    settings: crate::pretty::Settings,
 }
 
 impl Document {
@@ -119,46 +114,34 @@ impl Document {
         mut input: Input,
         mode: ColorMode,
         syntax: Syntax,
-        records: bool,
+        settings: crate::pretty::Settings,
     ) -> io::Result<Self> {
         let mut bytes = Vec::new();
         let mut large = false;
         if let Input::File(file) = &mut input {
             let len = file.metadata()?.len();
-            large = mode != ColorMode::Diff && len > LIMIT;
-            file.take(if large { 8192 } else { len })
-                .read_to_end(&mut bytes)?;
+            large = len > settings.limit();
+            if !large {
+                file.read_to_end(&mut bytes)?;
+            }
         }
         let mut doc = Self {
             input,
             bytes,
             decoder: Decoder::new(mode).with_syntax(syntax),
+            colors: None,
             window: None,
             mode,
             syntax,
-            records,
-            whole_patch: mode == ColorMode::Diff,
+            settings,
         };
         if large {
             doc.promote()?;
-            if doc.whole_patch
-                && let Input::File(file) = &mut doc.input
-            {
-                file.read_to_end(&mut doc.bytes)?;
-            }
         }
         Ok(doc)
     }
 
     fn promote(&mut self) -> io::Result<()> {
-        let head = &self.bytes[..self.bytes.len().min(8192)];
-        if self.mode == ColorMode::Auto
-            && !matches!(self.syntax, Syntax::Explicit(_))
-            && highlight::is_patch(&String::from_utf8_lossy(head))
-        {
-            self.whole_patch = true;
-            return Ok(());
-        }
         let file = match &self.input {
             Input::File(file) => file.try_clone()?,
             _ => {
@@ -167,9 +150,16 @@ impl Document {
                 file
             }
         };
-        self.window = Some(Window::new(file, self.mode, self.syntax, self.records)?);
+        self.window = Some(Window::new(file, self.mode, self.syntax, self.settings)?);
         self.bytes = Vec::new();
         Ok(())
+    }
+
+    pub fn chunks(&self) -> Option<&Receiver<io::Result<Vec<u8>>>> {
+        match &self.input {
+            Input::Stream(rx) => Some(rx),
+            _ => None,
+        }
     }
 
     pub fn empty_pipe(&self) -> bool {
@@ -190,7 +180,7 @@ impl Document {
     }
 
     pub fn refresh(&mut self, pager: &mut Pager, area: Rect) -> io::Result<bool> {
-        if self.window.is_none() && !self.whole_patch && self.bytes.len() as u64 > LIMIT {
+        if self.window.is_none() && self.bytes.len() as u64 > self.settings.limit() {
             self.promote()?;
         }
         if let Some(window) = &mut self.window {
@@ -201,17 +191,56 @@ impl Document {
             }
             return Ok(window.sync(pager, area)? || appended);
         }
-        if let Some(update) = self.decoder.view_input(
-            &self.bytes,
-            self.active(pager.following),
-            pager.pretty,
-            self.records,
-        )? {
+        let mut changed = false;
+        if !self.decoder.current(self.bytes.len(), pager.pretty) {
+            if self.bytes.is_empty() {
+                self.colors = None;
+                self.decoder = Decoder::new(self.mode).with_syntax(self.syntax);
+                pager.update(Default::default());
+                pager.formatted = false;
+                return Ok(true);
+            }
+            self.configure_colors(pager.pretty);
+        }
+        if let Some(update) = self
+            .decoder
+            .view_input(&self.bytes, pager.pretty, self.settings)?
+        {
+            if update.from_line == 0
+                && let Some(colors) = &mut self.colors
+            {
+                **colors = Decoder::new(colors.mode()).with_syntax(self.syntax);
+            }
             pager.update(update);
             pager.formatted = self.decoder.formatted;
-            return Ok(true);
+            changed = true;
         }
-        Ok(false)
+        if let Some(colors) = &mut self.colors {
+            let visible = pager.visible_lines(area);
+            if let Some(update) = colors.through(&self.bytes, visible + 16)? {
+                pager.restyle(update);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    // Index plain rows once for exact navigation. A separate decoder advances
+    // the grammar through the visible prefix and a small margin as we scroll.
+    fn configure_colors(&mut self, pretty: bool) {
+        let deferred = if pretty {
+            None
+        } else {
+            self.mode.deferred(self.syntax, &self.bytes)
+        };
+        if deferred != self.colors.as_deref().map(Decoder::mode) {
+            self.decoder = match deferred {
+                Some(_) => Decoder::new(ColorMode::Never),
+                None => Decoder::new(self.mode).with_syntax(self.syntax),
+            };
+            self.colors =
+                deferred.map(|mode| Box::new(Decoder::new(mode).with_syntax(self.syntax)));
+        }
     }
 }
 
@@ -254,7 +283,7 @@ mod tests {
 
     #[test]
     fn drains_chunks_in_order_before_closing() -> io::Result<()> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = crossbeam_channel::unbounded();
         let mut input = Input::Stream(rx);
         let mut bytes = Vec::new();
         tx.send(Ok(b"one".to_vec())).unwrap();

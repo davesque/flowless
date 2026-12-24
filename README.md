@@ -6,8 +6,7 @@ every column advances by one row.
 
 ## Try it
 
-Use stable Rust, Cargo, and Make. On macOS, install Git patch highlighting
-with `brew install git-delta`.
+Use stable Rust, Cargo, and Make. Git patch highlighting is built in.
 
 ```bash
 make demo
@@ -51,7 +50,7 @@ including wrapped continuations.
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
-| `P` | Toggle JSON or JSON Lines pretty-printing |
+| `P` | Toggle pretty-printing |
 | `F` | Jump to the end and follow new lines, or stop following |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
@@ -119,23 +118,37 @@ Press Right to inspect a long line without wrapping. All columns share
 the same horizontal position. Press `S` to return to wrapped text.
 Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 
-## Pretty-print JSON and JSON Lines
+## Pretty-print files and pipes
 
-Use `-p` or `--pretty` for two-space indentation. Press `P` to switch
-between formatted and original text. Key order, duplicate keys, string
-escapes, and the spelling of numbers stay intact.
+Use `-p` or `--pretty` to format a file by extension. Press `P` to switch
+between the formatted view and the original text. Flowless uses two spaces
+per indentation level. For tables, the same setting controls the minimum
+gap between columns. Use `--indent N` to choose 1 to 16 spaces.
 
 ```bash
-flowless -p response.json
-flowless -p events.ndjson
+flowless -p Cargo.toml
+flowless -p --indent 4 config.yaml
+flowless -p report.xml
+flowless -p data.csv
+printf 'city\tcount\nKyoto\t42\n' | flowless --format tsv
 printf '%s\n' '{"id":1}' '{"id":2}' | flowless --jsonl
 ```
 
-For `.jsonl` and `.ndjson` files, `-p` formats each line independently.
-Use `--jsonl` for the same behavior on a pipe or a file with another name.
-Malformed records stay visible and formatting resumes on the next line.
+Use `--format` to select a format explicitly and start in pretty mode.
+For pipes and unknown extensions, `-p` defaults to JSON.
+
+| Format | What you see |
+| --- | --- |
+| `csv`, `tsv` | Aligned text columns. Quoted delimiters stay in their fields. Embedded newlines and tabs appear as `\n` and `\t`. |
+| `toml` | Consistent spacing and indented multiline arrays, with comments preserved. |
+| `yaml`, `yml` | Indented mappings and sequences with comments preserved. |
+| `xml` | Indented elements. Mixed text, CDATA, and `xml:space="preserve"` stay intact. |
+| `json` | Indented objects and arrays with original key order, duplicate keys, escapes, and number spelling. |
+| `jsonl`, `ndjson` | Each line formatted independently. Malformed records stay visible. |
+
 For single JSON documents up to 256 KiB, incomplete or invalid input and
-nesting beyond 128 levels stay in their original form.
+nesting beyond 128 levels stay in their original form. The `--jsonl`
+shortcut is equivalent to `--format jsonl`.
 
 ## Browse large files
 
@@ -148,7 +161,9 @@ flowless -p huge.json
 flowless -F -p events.jsonl
 ```
 
-Above 256 KiB, Flowless keeps a moving window of text around the screen.
+Flowless pages through large files in a moving window. The threshold is
+256 KiB for most files. TOML, YAML, and XML use a whole-document formatter
+up to 2 MiB. Larger files in those formats open in their original layout.
 The status bar shows the byte range of the block containing the top row
 and the total input size. Automatic column widths use a local sample.
 A selection clears when one of its endpoints leaves the cache.
@@ -159,10 +174,18 @@ incorrect indentation. Very long lines can break across blocks. JSON Lines
 records larger than 64 KiB may appear as unformatted fragments. Multiline
 syntax colors can restart at block boundaries.
 
+Large CSV and TSV files align columns within each block, so widths can
+change as you scroll. Records over 64 KiB can appear as fragments.
+Redirecting a table to a file or pipe aligns columns across the whole
+input and produces a plain-text table.
+
 Large pipes use a temporary file for scrollback. Allow disk space for
-the full stream. Closing Flowless releases the file. Git patches detected
-in the first 8 KiB and inputs opened with `--diff` still use whole-input
-buffering for Delta.
+the full stream. Closing Flowless releases the file.
+
+For large patches, use `--diff` if the first `diff --git` header appears
+after the first 8 KiB. Word comparisons stop
+at block boundaries. After a jump, code colors may be missing until the
+next file header if the previous one is more than 64 KiB away.
 
 ## Syntax highlighting
 
@@ -189,28 +212,31 @@ longer than 16 KiB are displayed without source highlighting.
 
 ## Colors and Git patches
 
-Flowless detects `diff --git` headers. With Delta installed, added and
-removed lines keep their signs and have distinct backgrounds. Code inside
-the patch gets language-specific colors. Flowless preserves existing ANSI
-colors in other input unless you explicitly replace or remove them.
+Pipe `git diff` or `git log -p` into Flowless to see added lines in green
+and removed lines in red. Both sides keep their signs and syntax colors.
+A stronger background marks changed words in paired lines. Very long
+lines and large change blocks may show only line-level highlighting.
 
-- `git diff --color=always | flowless -R` keeps Git’s colors and skips Delta.
+Flowless detects `diff --git` headers automatically. It preserves existing
+ANSI colors in other input unless you explicitly replace or remove them.
+
+- `git diff --color=always | flowless -R` keeps Git’s colors.
   You can also use `--preserve-color`.
-- `flowless --diff changes.patch` replaces existing colors with Delta
-  highlighting, even without a Git header.
+- `flowless --diff changes.patch` highlights a unified diff even without a
+  Git header, replacing existing colors.
 - `flowless --no-color` removes input colors and shows a monochrome pager.
 
 Redirecting output to a file or pipe preserves the original bytes by
 default. Use `--no-color` to strip ANSI escapes. Redirected JSON Lines
-output is written one record at a time. For a single document, `--pretty`
+output is written one record at a time. For a single JSON document, `--pretty`
 checks the complete input before writing formatted JSON with a final
 newline. Large single-document pipes can use temporary disk space.
 
 ## Development
 
 Run `make check` for a quick build check, `make format` to format the code,
-and `make lint` and `make test` for the standard checks. Run `make test-diff`
-with Delta installed to check highlighting.
+and `make lint` and `make test` for the standard checks. Use `make test-diff`
+to run just the patch tests.
 
 On macOS and Linux, `make test` includes interactive tests in isolated
 pseudo-terminals. Run just those tests with `make test-terminal`. They
@@ -220,16 +246,30 @@ need access to a controlling terminal (`/dev/tty`) for piped input.
 
 Run `make coverage` to see line coverage by file and open
 [`target/coverage/index.html`](target/coverage/index.html) to inspect
-individual lines. The report excludes test code and the benchmark.
-It includes the optional Git patch tests when Delta is on your PATH.
+individual lines. The report excludes test code and benchmarks.
 
 Use Python 3.9 or newer and LLVM tools matching your Rust compiler.
 With rustup, run `rustup component add llvm-tools-preview`. For other
 Rust installations, put `llvm-cov` and `llvm-profdata` on PATH or set
 `LLVM_COV` and `LLVM_PROFDATA` to the executable paths.
 
-### Benchmark
+### Benchmarks
 
 Run `make bench` to time colored log updates in batches of 100 lines.
 It measures decoding and document updates, excluding layout and terminal
 drawing.
+
+On macOS and Linux, run `make bench-display` to measure first-screen
+latency, row scrolling, paging, resizing, and live pipe updates. The report
+shows the median, 95th percentile, and slowest sample in milliseconds.
+Timings end when the pseudo-terminal receives the frame. They exclude
+painting by your terminal emulator.
+
+The benchmark opens a generated Rust patch in a 240 × 60 terminal and
+resizes it to 180 columns and back. To compare with an installed version,
+run both commands on the same machine under similar load.
+
+```sh
+FLOWLESS_BENCH_BIN="$HOME/bin/flowless" make bench-display
+make bench-display
+```

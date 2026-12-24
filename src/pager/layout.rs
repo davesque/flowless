@@ -55,18 +55,45 @@ pub(super) struct Row {
 }
 
 impl Pager {
+    pub fn visible_lines(&mut self, area: Rect) -> usize {
+        self.layout(area);
+        self.rows[self.visible_range()]
+            .last()
+            .map_or(0, |row| row.source + 1)
+    }
+
+    // Rewrap only the rows whose colors changed. Their source positions and
+    // any user selection stay valid because highlighting preserves the text.
+    pub fn restyle(&mut self, update: crate::decoder::DocumentUpdate) {
+        let start = update.from_line;
+        let end = start + update.text.lines.len();
+        let first = self.rows.partition_point(|row| row.source < start);
+        let last = self.rows.partition_point(|row| row.source < end);
+        let limit = self.wrap_limit();
+        let mut replacement = Vec::with_capacity(last - first);
+        for (index, line) in (start..end).zip(update.text.lines) {
+            wrap(&mut replacement, index, &line, limit);
+            self.document.lines[index] = line;
+        }
+        self.rows.splice(first..last, replacement);
+    }
+
     pub(super) fn reflow(&mut self, start: usize) {
         self.rows
             .truncate(self.rows.partition_point(|row| row.source < start));
         self.wrap_lines(start..self.document.lines.len());
     }
 
-    pub(super) fn wrap_lines(&mut self, lines: std::ops::Range<usize>) {
-        let limit = if self.chop {
+    fn wrap_limit(&self) -> usize {
+        if self.chop {
             usize::MAX
         } else {
             usize::from(self.width)
-        };
+        }
+    }
+
+    pub(super) fn wrap_lines(&mut self, lines: std::ops::Range<usize>) {
+        let limit = self.wrap_limit();
         for index in lines {
             wrap(&mut self.rows, index, &self.document.lines[index], limit);
         }

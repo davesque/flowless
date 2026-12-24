@@ -1,3 +1,10 @@
+mod formats;
+pub const DEFAULT_INDENT: u8 = 2;
+pub use formats::{
+    Format,
+    Paging,
+    Settings,
+};
 use serde_json::value::RawValue;
 use std::io::{
     self,
@@ -10,9 +17,9 @@ use std::io::{
 
 // Validate one complete document, then change whitespace only. Round-tripping
 // through a map would lose duplicate keys and could rewrite numeric literals.
-pub fn json(input: &[u8]) -> Option<Vec<u8>> {
+pub fn json(input: &[u8], indent: usize) -> Option<Vec<u8>> {
     let raw: &RawValue = serde_json::from_slice(input).ok()?;
-    fragment(raw.get().as_bytes(), Context::default())
+    fragment(raw.get().as_bytes(), Context::default(), indent)
 }
 
 // A checkpoint records the indentation and string context at a page edge.
@@ -23,6 +30,21 @@ pub struct Context {
 }
 
 impl Context {
+    // A doubled CSV quote toggles twice. Only newlines outside a quoted
+    // field can separate pages, whether we seek forward or backward.
+    pub fn scan_table(mut self, data: &[u8], reverse: bool) -> (Self, Option<(usize, Self)>) {
+        let mut cut = None;
+        for n in 0..data.len() {
+            let i = if reverse { data.len() - 1 - n } else { n };
+            if data[i] == b'"' {
+                self.quoted = !self.quoted;
+            } else if data[i] == b'\n' && !self.quoted && (!reverse || i + 1 < data.len()) {
+                cut = Some((i + 1, self));
+            }
+        }
+        (self, cut)
+    }
+
     // Walk from either known edge. In reverse a closing bracket enters a
     // container. Only unescaped quotes change whether punctuation is literal.
     pub fn scan(mut self, data: &[u8], reverse: bool) -> (Self, Option<(usize, Self)>) {
@@ -52,6 +74,7 @@ impl Context {
 
 #[derive(Default)]
 struct Formatter {
+    indent: usize,
     state: Context,
     previous: Option<u8>,
     escaped: bool,
@@ -87,7 +110,10 @@ impl Formatter {
                     if self.previous.is_some() {
                         output.push(b'\n');
                     }
-                    output.extend(std::iter::repeat_n(b' ', self.state.depth as usize * 2));
+                    output.extend(std::iter::repeat_n(
+                        b' ',
+                        self.state.depth as usize * self.indent,
+                    ));
                 }
                 output.push(byte);
                 self.state.quoted = byte == b'"';
@@ -104,10 +130,11 @@ impl Formatter {
     }
 }
 
-pub fn fragment(input: &[u8], state: Context) -> Option<Vec<u8>> {
+pub fn fragment(input: &[u8], state: Context, indent: usize) -> Option<Vec<u8>> {
     let mut output = Vec::with_capacity(input.len());
     Formatter {
         state,
+        indent,
         ..Formatter::default()
     }
     .feed(input, &mut output)?;
@@ -135,10 +162,17 @@ impl<R: Read> Read for Checked<R> {
 
 // A redirect must preserve invalid input, even if the error is at EOF.
 // Validate without building a value tree, then replay with bounded buffers.
-pub fn redirect(mut input: impl Read + Seek, mut output: impl Write) -> io::Result<()> {
+pub fn redirect(
+    mut input: impl Read + Seek,
+    mut output: impl Write,
+    indent: usize,
+) -> io::Result<()> {
     let mut check = Checked {
         input: &mut input,
-        formatter: Formatter::default(),
+        formatter: Formatter {
+            indent,
+            ..Default::default()
+        },
         scratch: Vec::new(),
         deep: false,
     };
@@ -156,7 +190,10 @@ pub fn redirect(mut input: impl Read + Seek, mut output: impl Write) -> io::Resu
         return Ok(());
     }
     let mut reader = BufReader::new(input);
-    let mut formatter = Formatter::default();
+    let mut formatter = Formatter {
+        indent,
+        ..Default::default()
+    };
     let mut buffer = Vec::new();
     loop {
         let chunk = reader.fill_buf()?;
@@ -174,7 +211,7 @@ pub fn redirect(mut input: impl Read + Seek, mut output: impl Write) -> io::Resu
     output.write_all(b"\n")
 }
 
-pub fn records(input: &[u8], strip: bool) -> Vec<u8> {
+pub fn records(input: &[u8], strip: bool, indent: usize) -> Vec<u8> {
     let clean;
     let input = if strip && input.contains(&0x1b) {
         clean = anstream::adapter::strip_bytes(input).into_vec();
@@ -184,7 +221,7 @@ pub fn records(input: &[u8], strip: bool) -> Vec<u8> {
     };
     let mut output = Vec::new();
     for line in input.split_inclusive(|&b| b == b'\n') {
-        if let Some(record) = json(line) {
+        if let Some(record) = json(line, indent) {
             output.extend(record);
         } else {
             output.extend_from_slice(line);
@@ -212,9 +249,9 @@ mod tests {
   "s": "☃ \" , : {} \\ \u0041"
 }
 "#;
-        assert_eq!(json(raw.as_bytes()).unwrap(), expected.as_bytes());
-        assert_eq!(json(expected.as_bytes()).unwrap(), expected.as_bytes());
-        assert_eq!(json(b"  false ").unwrap(), b"false\n");
+        assert_eq!(json(raw.as_bytes(), 2).unwrap(), expected.as_bytes());
+        assert_eq!(json(expected.as_bytes(), 2).unwrap(), expected.as_bytes());
+        assert_eq!(json(b"  false ", 2).unwrap(), b"false\n");
     }
 
     #[test]
@@ -225,10 +262,10 @@ mod tests {
             format!("{}{}", "[".repeat(129), "]".repeat(129)),
         ] {
             let mut output = Vec::new();
-            redirect(Cursor::new(data.as_bytes()), &mut output).unwrap();
+            redirect(Cursor::new(data.as_bytes()), &mut output, 2).unwrap();
             assert_eq!(data.as_bytes(), output);
         }
-        assert!(fragment(b"]", Context::default()).is_none());
+        assert!(fragment(b"]", Context::default(), 2).is_none());
         struct Broken;
         impl Read for Broken {
             fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
@@ -240,7 +277,7 @@ mod tests {
                 panic!()
             }
         }
-        assert!(redirect(Broken, Vec::new()).is_err());
+        assert!(redirect(Broken, Vec::new(), 2).is_err());
     }
 
     #[test]
@@ -253,9 +290,9 @@ mod tests {
             b"plain",
             b"\"\xff\"",
         ] {
-            assert!(json(input).is_none());
+            assert!(json(input, 2).is_none());
         }
         let deep = format!("{}{}", "[".repeat(129), "]".repeat(129));
-        assert!(json(deep.as_bytes()).is_none());
+        assert!(json(deep.as_bytes(), 2).is_none());
     }
 }

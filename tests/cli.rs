@@ -177,3 +177,74 @@ fn large_json_redirects_keep_literal_content_across_buffer_boundaries() {
         assert_eq!(output.stdout, expected.as_bytes());
     }
 }
+
+#[test]
+fn pretty_detects_files_and_accepts_explicit_formats_and_indent() {
+    let cases = [
+        (".csv", "x,y\na,b\n", "x  y\na  b\n", "x    y\na    b\n"),
+        (".tsv", "x\ty\na\tb\n", "x  y\na  b\n", "x    y\na    b\n"),
+        (
+            ".toml",
+            "key=[\n1\n]",
+            "key = [\n  1,\n]\n",
+            "key = [\n    1,\n]\n",
+        ),
+        (".yml", "a:\n      b: 2", "a:\n  b: 2\n", "a:\n    b: 2\n"),
+        (
+            ".xml",
+            "<a><b/></a>",
+            "<a>\n  <b/>\n</a>\n",
+            "<a>\n    <b/>\n</a>\n",
+        ),
+        (".json", "[1]", "[\n  1\n]\n", "[\n    1\n]\n"),
+        (
+            ".jsonl",
+            "[1]\n[2]",
+            "[\n  1\n]\n[\n  2\n]\n",
+            "[\n    1\n]\n[\n    2\n]\n",
+        ),
+    ];
+    for (ext, source, default, custom) in cases {
+        let file = tempfile::NamedTempFile::with_suffix(ext).unwrap();
+        std::fs::write(file.path(), source).unwrap();
+        let path = file.path().to_str().unwrap();
+        assert_eq!(run(&[path]).stdout, source.as_bytes());
+        assert_eq!(run(&["-p", path]).stdout, default.as_bytes(), "{ext}");
+        assert_eq!(
+            run(&["--format", &ext[1..], "--indent", "4", path]).stdout,
+            custom.as_bytes(),
+            "{ext}"
+        );
+    }
+    for args in [
+        &["--format", "csv", "--diff"][..],
+        &["--indent", "0"],
+        &["--indent", "17"],
+        &["--format", "xml", "--jsonl"],
+    ] {
+        assert_eq!(run(args).status.code(), Some(2));
+    }
+}
+
+#[test]
+fn large_table_redirect_measures_all_rows_before_aligning() {
+    let file = tempfile::NamedTempFile::with_suffix(".csv").unwrap();
+    std::fs::write(file.path(), format!("{}widest,2\n", "x,1\n".repeat(70000))).unwrap();
+    let output = run(&["-p", file.path().to_str().unwrap()]);
+    assert!(output.status.success());
+    assert!(output.stdout.starts_with(b"x       1\n"));
+    assert!(output.stdout.ends_with(b"widest  2\n"));
+}
+
+#[test]
+fn oversized_config_redirect_preserves_input_and_respects_no_color() {
+    let file = tempfile::NamedTempFile::with_suffix(".toml").unwrap();
+    let content = format!("\x1b[32mx=1\x1b[m\n#{}", " ".repeat(2 * 1024 * 1024));
+    std::fs::write(file.path(), &content).unwrap();
+    let path = file.path().to_str().unwrap();
+    let original = run(&["-p", path]);
+    assert!(original.status.success() && original.stdout == content.as_bytes());
+    let stripped = run(&["-p", "--no-color", path]);
+    assert!(stripped.status.success() && stripped.stdout.starts_with(b"x=1\n#"));
+    assert_eq!(stripped.stdout.len(), content.len() - 8);
+}

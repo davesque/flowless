@@ -1,13 +1,25 @@
-use std::{
-    io::{
-        self,
-        Write,
+//! Native unified diff rendering. The two grammar states follow independent files.
+mod parser;
+mod words;
+
+use crate::syntax::{
+    self,
+    Source,
+};
+use parser::{
+    Parser,
+    Record,
+};
+use ratatui::{
+    style::{
+        Color,
+        Style,
     },
-    process::{
-        Command,
-        Stdio,
+    text::{
+        Line,
+        Span,
+        Text,
     },
-    thread,
 };
 
 pub fn is_patch(input: &str) -> bool {
@@ -22,75 +34,159 @@ pub fn is_patch(input: &str) -> bool {
     })
 }
 
-pub fn delta(input: &[u8]) -> io::Result<Vec<u8>> {
-    let mut child = Command::new("delta")
-        .args([
-            "--no-gitconfig",
-            "--color-only",
-            "--detect-dark-light=never",
-            "--paging=never",
-            "--width=variable",
-            "--minus-style=syntax auto",
-            "--minus-emph-style=syntax auto",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut pipe = child.stdin.take().expect("piped stdin");
+#[derive(Clone, Default)]
+pub struct Patch {
+    parser: Parser,
+    old: Option<Source>,
+    new: Option<Source>,
+    changes: Changes,
+}
 
-    // Drain output while sending the patch so neither pipe can fill and stall.
-    thread::scope(|scope| {
-        let writer = scope.spawn(move || pipe.write_all(input));
-        let output = child.wait_with_output()?;
-        // An early exit can also cause BrokenPipe. Report Delta's status first.
-        let written = writer.join().expect("delta input thread");
-        if !output.status.success() {
-            return Err(io::Error::other(format!(
-                "delta exited with {}",
-                output.status
-            )));
+// Keep a bounded run of replacements so an addition arriving in the next
+// read can still emphasize words on the corresponding removed line.
+#[derive(Clone, Default)]
+struct Changes {
+    lines: Vec<Line<'static>>,
+    removed: usize,
+    oversized: bool,
+}
+
+impl Changes {
+    fn flush(&mut self, text: &mut Text<'static>) {
+        text.lines.append(&mut self.lines);
+        self.removed = 0;
+        self.oversized = false;
+    }
+
+    fn push(&mut self, mut line: Line<'static>, removed: bool, text: &mut Text<'static>) {
+        let added = self.lines.len() - self.removed;
+        if removed && added > 0 {
+            self.flush(text);
         }
-        written?;
-        Ok(output.stdout)
-    })
+        if removed && self.removed == 64 {
+            // Pairing only the tail of a large deletion with the beginning
+            // of its replacement would emphasize unrelated words.
+            self.flush(text);
+            self.oversized = true;
+        }
+        if self.oversized || (!removed && self.removed == 0) {
+            text.lines.push(line);
+            return;
+        }
+
+        if removed {
+            self.removed += 1;
+        } else {
+            words::emphasize(&mut self.lines[added], &mut line);
+        }
+        self.lines.push(line);
+        if self.lines.len() == 2 * self.removed {
+            self.flush(text);
+        }
+    }
+}
+
+fn code(source: &mut Option<Source>, body: &str) -> Line<'static> {
+    match source {
+        Some(source) => source.line(body),
+        None => Line::from(body.to_owned()),
+    }
+}
+
+impl Patch {
+    pub fn resume(prefix: &str, truncated: bool) -> Self {
+        let mut parser = if truncated {
+            Parser::fragment()
+        } else {
+            Parser::default()
+        };
+        // The first row of a bounded lookbehind may start mid-token.
+        let mut lines = syntax::lines(prefix);
+        if truncated {
+            lines.next();
+        }
+        for line in lines {
+            parser.record(line);
+        }
+        Self {
+            old: parser.old.map(Source::new),
+            new: parser.new.map(Source::new),
+            parser,
+            ..Self::default()
+        }
+    }
+
+    pub fn page(&mut self, input: &str) -> Text<'static> {
+        let text = self.render(input, "");
+        self.changes = Changes::default();
+        text
+    }
+
+    pub fn pending(&self) -> usize {
+        self.changes.lines.len()
+    }
+
+    pub fn render(&mut self, complete: &str, partial: &str) -> Text<'static> {
+        let mut text = Text::default();
+        for line in syntax::lines(complete) {
+            self.push(line, &mut text);
+        }
+        if partial.is_empty() {
+            text.lines.extend_from_slice(&self.changes.lines);
+        } else {
+            // Preview unfinished input without advancing grammar or hunk state.
+            let mut preview = self.clone();
+            preview.push(partial.trim_end_matches('\r'), &mut text);
+            preview.changes.flush(&mut text);
+        }
+        text
+    }
+
+    fn push(&mut self, raw: &str, text: &mut Text<'static>) {
+        let kind = self.parser.record(raw);
+        if matches!(kind, Record::Removed | Record::Added) {
+            let removed = kind == Record::Removed;
+            let (source, bg, fg) = if removed {
+                (&mut self.old, Color::Rgb(49, 29, 34), Color::LightRed)
+            } else {
+                (&mut self.new, Color::Rgb(22, 44, 34), Color::LightGreen)
+            };
+            let mut line = code(source, &raw[1..]);
+            line.spans.insert(
+                0,
+                Span::styled(raw[..1].to_owned(), Style::default().fg(fg)),
+            );
+            for span in &mut line.spans {
+                span.style = span.style.bg(bg);
+            }
+            self.changes.push(line, removed, text);
+            return;
+        }
+        self.changes.flush(text);
+        let line = match kind {
+            Record::File | Record::Hunk => {
+                self.old = self.parser.old.map(Source::new);
+                self.new = self.parser.new.map(Source::new);
+                let style = if kind == Record::File {
+                    Style::default().bold()
+                } else {
+                    Style::default().fg(Color::Cyan)
+                };
+                Line::styled(raw.to_owned(), style)
+            }
+            Record::Context => {
+                if let Some(old) = &mut self.old {
+                    old.line(&raw[1..]);
+                }
+                let mut line = code(&mut self.new, &raw[1..]);
+                line.spans.insert(0, Span::raw(" "));
+                line
+            }
+            _ => Line::from(raw.to_owned()),
+        };
+        text.lines.push(line);
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_plain_and_colored_patches_after_commit_text() {
-        assert!(is_patch("commit abc\n\ndiff --git a/x b/x"));
-        assert!(is_patch("\x1b[1mdiff --git a/x b/x\x1b[m"));
-        assert!(!is_patch("  example: diff --git a/x b/x"));
-    }
-
-    #[test]
-    #[ignore = "requires git-delta on PATH"]
-    fn delta_preserves_markers_and_highlights_both_sides() {
-        use ansi_to_tui::IntoText;
-
-        let patch = b"diff --git a/demo.rs b/demo.rs\n--- a/demo.rs\n+++ b/demo.rs\n@@ -1 +1 @@\n-fn before() {}\n+fn after() {}\n";
-        let text = delta(patch).unwrap().into_text().unwrap();
-        let removed = &text.lines[4];
-        let added = &text.lines[5];
-        assert_eq!(removed.to_string(), "-fn before() {}");
-        assert_eq!(added.to_string(), "+fn after() {}");
-        assert_ne!(removed.spans[0].style.bg, added.spans[0].style.bg);
-
-        for line in [removed, added] {
-            let keyword = line
-                .spans
-                .iter()
-                .find(|span| span.content.contains("fn"))
-                .unwrap();
-            let name = line
-                .spans
-                .iter()
-                .find(|span| span.content.contains("efore") || span.content.contains("fter"))
-                .unwrap();
-            assert_ne!(keyword.style.fg, name.style.fg);
-        }
-    }
-}
+mod tests;

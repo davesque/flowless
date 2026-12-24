@@ -123,10 +123,10 @@ impl Terminal {
         self.wait(Some(text));
     }
 
-    fn finish(mut self, success: bool) -> String {
+    fn finish(mut self) -> String {
         self.wait(None);
         let output = String::from_utf8_lossy(&self.output).into_owned();
-        assert_eq!(self.child.wait().unwrap().success(), success, "{output}");
+        assert!(self.child.wait().unwrap().success(), "{output}");
         assert!(
             output.contains("\x1b[?1049h") && !self.parser.screen().alternate_screen(),
             "{output}"
@@ -136,7 +136,7 @@ impl Terminal {
 
     fn quit(mut self) {
         self.key(b'q');
-        self.finish(true);
+        self.finish();
     }
 }
 
@@ -232,8 +232,8 @@ fn file_syntax_and_color_overrides_render_in_the_terminal() {
 fn empty_pipe_and_empty_device_exit_cleanly() {
     let mut term = Terminal::start(flowless().stdin(Stdio::piped()));
     drop(term.child.stdin.take());
-    term.finish(true);
-    Terminal::start(flowless().arg("/dev/null")).finish(true);
+    term.finish();
+    Terminal::start(flowless().arg("/dev/null")).finish();
 }
 
 #[test]
@@ -260,27 +260,28 @@ fn piped_syntax_is_opt_in() {
 }
 
 #[test]
-fn missing_and_failing_delta_restore_the_terminal() {
+fn patch_colors_work_without_external_programs() {
     let dir = tempdir().unwrap();
     let mut patch = NamedTempFile::new().unwrap();
-    writeln!(patch, "diff --git a/demo b/demo").unwrap();
-    let command = || flowless().env("PATH", dir.path()).arg(patch.path());
-    let mut term = Terminal::start(command());
-    term.expect("diff --git a/demo b/demo");
-    term.quit();
-
-    let missing = Terminal::start(command().arg("--diff")).finish(false);
-    assert!(missing.contains("delta failed"), "{missing}");
-    let delta = dir.path().join("delta");
-    fs::write(&delta, "#!/bin/sh\nexit 42\n").unwrap();
-    fs::set_permissions(&delta, fs::Permissions::from_mode(0o755)).unwrap();
-    // An early exit can close stdin while the parent is still writing.
-    patch.as_file().write_all(&vec![b'x'; 1024 * 1024]).unwrap();
-    let failed = Terminal::start(command()).finish(false);
-    assert!(
-        failed.contains("delta exited with") && failed.contains("42"),
-        "{failed}"
-    );
+    writeln!(patch,"diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn before() {{}}\n+fn after() {{}}").unwrap();
+    for args in [&[][..], &["--diff"]] {
+        let mut term = Terminal::start(
+            flowless()
+                .env("PATH", dir.path())
+                .args(args)
+                .arg(patch.path()),
+        );
+        term.expect("+fn after() {}");
+        let screen = term.parser.screen();
+        let bg = |row, col| screen.cell(row, col).unwrap().bgcolor();
+        assert_ne!(bg(4, 0), bg(5, 0));
+        assert_ne!(bg(5, 0), bg(5, 4));
+        assert_ne!(
+            screen.cell(5, 1).unwrap().fgcolor(),
+            screen.cell(5, 4).unwrap().fgcolor()
+        );
+        term.quit();
+    }
 }
 
 #[test]
@@ -334,7 +335,7 @@ fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
         term.key(b'g');
         term.expect("flowless");
         term.key(b'q');
-        let output = term.finish(true);
+        let output = term.finish();
         assert!(output.contains("\x1b[?1006h") && output.contains("\x1b[?1006l"));
     }
 }
@@ -481,4 +482,78 @@ fn malformed_large_json_can_jump_to_end_and_return_to_raw_text() {
         term.expect(r#""start": "BEGIN""#);
         term.quit();
     }
+}
+
+#[test]
+fn pretty_toggle_formats_config_files_and_tables_and_restores_original() {
+    for (ext, raw, pretty) in [
+        (".yaml", "key:\n      name: test", "key:\n  name: test"),
+        (".toml", "key=3", "key = 3"),
+        (".csv", "a,b\nlong,c", "a     b\nlong  c"),
+        (
+            ".xml",
+            "<outer><inner/></outer>",
+            "<outer>\n  <inner/>\n</outer>",
+        ),
+    ] {
+        let file = NamedTempFile::with_suffix(ext).unwrap();
+        fs::write(file.path(), raw).unwrap();
+        let mut term = Terminal::start(flowless().arg(file.path()));
+        term.expect(raw);
+        for expected in [pretty, raw] {
+            term.key(b'P');
+            term.expect(expected.lines().last().unwrap());
+            // The terminal pads cells when the new line is shorter.
+            let screen = term.parser.screen().contents();
+            let lines: Vec<_> = screen
+                .lines()
+                .take(expected.lines().count())
+                .map(str::trim_end)
+                .collect();
+            assert_eq!(lines.join("\n"), expected);
+        }
+        term.quit();
+    }
+}
+
+#[test]
+fn explicit_pipe_format_and_indent_apply_to_unnamed_input() {
+    let mut term = Terminal::start(
+        flowless()
+            .args(["--format", "xml", "--indent", "4", "--no-color"])
+            .stdin(Stdio::piped()),
+    );
+    term.child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"<r><n/></r>")
+        .unwrap();
+    term.expect("<r>\n    <n/>\n</r>");
+    term.key(b'P');
+    term.expect("<r><n/></r>");
+    term.quit();
+}
+
+#[test]
+fn patch_pipe_recolors_a_split_pair_and_pages_after_growing() {
+    let mut term = Terminal::start(flowless().args(["-n", "1"]).stdin(Stdio::piped()));
+    let mut pipe = term.child.stdin.take().unwrap();
+    writeln!(pipe, "diff --git a/x b/x\n@@ -1 +1,30002 @@\n-old name").unwrap();
+    term.expect("-old name");
+    let original = term.parser.screen().cell(2, 1).unwrap().bgcolor();
+    writeln!(pipe, "+new name").unwrap();
+    term.expect("+new name");
+    assert_ne!(term.parser.screen().cell(2, 1).unwrap().bgcolor(), original);
+    pipe.write_all(&b"+other line\n".repeat(30000)).unwrap();
+    term.expect("bytes 1–");
+    term.key(b'F');
+    term.expect("FOLLOW");
+    writeln!(pipe, "+final line").unwrap();
+    term.expect("+final line");
+    term.key(3);
+    term.expect("flowless");
+    term.key(b'g');
+    term.expect("-old name");
+    term.quit();
 }

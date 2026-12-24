@@ -61,12 +61,6 @@ def measure(directory):
                 objects.append("-object")
             objects.append(artifact["executable"])
 
-    if shutil.which("delta"):
-        cargo.extend(["--", "--include-ignored", "--skip", "benchmark_stream"])
-    else:
-        logging.warning(
-            "Delta is unavailable. Its optional integration tests will be skipped."
-        )
     subprocess.run(cargo, env=env, check=True)
 
     logging.info("Merging test profiles...")

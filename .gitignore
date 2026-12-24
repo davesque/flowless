@@ -1,4 +1,5 @@
 /target/
+/scratch/
 .env
 .env.*
 !.env.example

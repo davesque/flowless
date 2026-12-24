@@ -27,14 +27,14 @@ use crate::{
         Decoder,
         DocumentUpdate,
     },
+    highlight::Patch,
     pretty::{
         self,
         Context,
+        Paging,
+        Settings,
     },
-    syntax::{
-        self,
-        Syntax,
-    },
+    syntax::Syntax,
 };
 
 pub const LIMIT: u64 = 256 * 1024;
@@ -51,13 +51,8 @@ struct Page {
     start: Edge,
     end: Edge,
     lines: usize,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Text,
-    Records,
-    Json,
+    formatted: bool,
+    patch: Option<Box<Patch>>,
 }
 
 pub struct Window {
@@ -65,27 +60,33 @@ pub struct Window {
     len: u64,
     mode: ColorMode,
     syntax: Syntax,
-    kind: Kind,
+    kind: Paging,
+    settings: Settings,
     pages: VecDeque<Page>,
     pretty: bool,
 }
 
 impl Window {
-    pub fn new(mut file: File, mode: ColorMode, syntax: Syntax, records: bool) -> io::Result<Self> {
+    pub fn new(
+        mut file: File,
+        mode: ColorMode,
+        syntax: Syntax,
+        settings: Settings,
+    ) -> io::Result<Self> {
         let len = file.metadata()?.len();
-        let mut head = [0; 4096];
+        let mut head = [0; BLOCK];
         file.rewind()?;
         let n = file.read(&mut head)?;
         let sample = &head[..n];
-        let kind = if records {
-            Kind::Records
-        } else if matches!(
-            sample.iter().find(|b| !b.is_ascii_whitespace()),
-            Some(b'{' | b'[')
-        ) {
-            Kind::Json
+        let mode = if mode.detects_patch(syntax, sample) {
+            ColorMode::Diff
         } else {
-            Kind::Text
+            mode
+        };
+        let kind = if mode == ColorMode::Diff {
+            Paging::Text
+        } else {
+            settings.format.paging(sample)
         };
         let syntax = match syntax {
             Syntax::Detect => syntax.resolve(sample).map_or(Syntax::Off, Syntax::File),
@@ -97,6 +98,7 @@ impl Window {
             mode,
             syntax,
             kind,
+            settings,
             pages: VecDeque::new(),
             pretty: false,
         })
@@ -128,7 +130,7 @@ impl Window {
         } else {
             self.len - edge.offset
         };
-        let json = self.kind == Kind::Json;
+        let json = self.kind == Paging::Json;
         let mut size = BLOCK;
         loop {
             let count = available.min(size as u64);
@@ -172,14 +174,16 @@ impl Window {
                 }
             }
 
-            let (mut context, comma) = if json {
+            let (mut context, cut) = if self.kind == Paging::Table {
+                edge.context.scan_table(&data, back)
+            } else if json {
                 edge.context.scan(&data, back)
             } else {
                 (Context::default(), None)
             };
             if !boundary {
-                let split = if json && self.pretty {
-                    comma.map(|(i, state)| {
+                let split = if self.kind == Paging::Table || json && self.pretty {
+                    cut.map(|(i, state)| {
                         context = state;
                         i
                     })
@@ -215,36 +219,69 @@ impl Window {
         }
     }
 
+    fn patch_at(&mut self, offset: u64) -> io::Result<Box<Patch>> {
+        if offset == 0 {
+            return Ok(Box::default());
+        }
+        if let Some(page) = self.pages.back()
+            && page.end.offset == offset
+            && let Some(patch) = &page.patch
+        {
+            return Ok(patch.clone());
+        }
+        // A backward jump has no checkpoint. Recover nearby headers without
+        // scanning to the beginning of an arbitrarily large patch.
+        let n = offset.min(MAX_LINE as u64);
+        self.file.seek(SeekFrom::Start(offset - n))?;
+        let mut prefix = vec![0; n as usize];
+        self.file.read_exact(&mut prefix)?;
+        let prefix = anstream::adapter::strip_bytes(&prefix).into_vec();
+        Ok(Box::new(Patch::resume(
+            &String::from_utf8_lossy(&prefix),
+            offset > n,
+        )))
+    }
+
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
         let (other, data) = self.read(edge, back)?;
         let (start, end) = if back { (other, edge) } else { (edge, other) };
         let formatted = match (self.pretty, self.kind) {
-            (true, Kind::Json) => pretty::fragment(&data, start.context),
-            (true, Kind::Records) => Some(pretty::records(
+            (true, Paging::Json) => pretty::fragment(&data, start.context, self.settings.indent),
+            (true, Paging::Table) => self.settings.render(&data),
+            (true, Paging::Records) => Some(pretty::records(
                 &data,
                 self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)),
+                self.settings.indent,
             )),
             _ => None,
         };
         let syntax = if self.mode == ColorMode::Auto
-            && (formatted.is_some() || self.kind == Kind::Records)
+            && (formatted.is_some() || self.kind == Paging::Records)
             && !matches!(self.syntax, Syntax::Explicit(_))
         {
-            Syntax::File(syntax::language("json").unwrap())
+            self.settings.format.syntax()
         } else {
             self.syntax
         };
-        // Delta needs a complete patch, not isolated fragments.
-        let mode = if self.mode == ColorMode::Auto {
-            ColorMode::Preserve
+        let mut patch = None;
+        let mut text = if self.mode == ColorMode::Diff {
+            let mut state = self.patch_at(start.offset)?;
+            let clean = anstream::adapter::strip_bytes(&data).into_vec();
+            let text = state.page(&String::from_utf8_lossy(&clean));
+            patch = Some(state);
+            text
         } else {
-            self.mode
+            let mode = if self.mode == ColorMode::Auto {
+                ColorMode::Preserve
+            } else {
+                self.mode
+            };
+            Decoder::new(mode)
+                .with_syntax(syntax)
+                .refresh(formatted.as_deref().unwrap_or(&data))?
+                .unwrap_or_default()
+                .text
         };
-        let mut decoder = Decoder::new(mode).with_syntax(syntax);
-        let mut text = decoder
-            .refresh(formatted.as_deref().unwrap_or(&data), false)?
-            .unwrap_or_default()
-            .text;
         // Even a block of invisible ANSI sequences must consume a row.
         if text.lines.is_empty() {
             text.lines.push(Default::default());
@@ -253,6 +290,8 @@ impl Window {
             start,
             end,
             lines: text.lines.len(),
+            formatted: formatted.is_some(),
+            patch,
         };
         if back {
             self.pages.push_front(page);
@@ -322,7 +361,7 @@ impl Window {
             pager.update(DocumentUpdate::default());
             pager.top = 0;
             pager.left = 0;
-            pager.formatted = self.pretty && self.kind != Kind::Text;
+            pager.formatted = false;
             if self.len == 0 {
                 pager.location = None;
                 return Ok(true);
@@ -355,6 +394,7 @@ impl Window {
         }
         self.trim(pager);
         let page = self.current(pager).unwrap();
+        pager.formatted = page.formatted;
         pager.location = Some(format!(
             "bytes {}–{} / {}",
             page.start.offset + 1,

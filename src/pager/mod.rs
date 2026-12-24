@@ -49,7 +49,7 @@ pub struct Pager {
     notice: Option<String>,
     jump: Option<bool>,
     location: Option<String>,
-    pub records: bool,
+    pub format: crate::pretty::Format,
 }
 
 impl Pager {
@@ -77,7 +77,7 @@ impl Pager {
             notice: None,
             jump: None,
             location: None,
-            records: false,
+            format: Default::default(),
         }
     }
 

@@ -111,6 +111,20 @@ fn guess(first: &str) -> Option<Language> {
     SYNTAXES.find_syntax_by_extension(token)
 }
 
+// Treat CR, LF and CRLF like the ANSI decoder.
+pub fn lines(mut rest: &str) -> impl Iterator<Item = &str> {
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
+        let line = &rest[..end];
+        rest = rest[end..].strip_prefix('\r').unwrap_or(&rest[end..]);
+        rest = rest.strip_prefix('\n').unwrap_or(rest);
+        Some(line)
+    })
+}
+
 // Keep the parser at the last complete line, including multiline comment and string scopes.
 #[derive(Clone)]
 pub struct Source {
@@ -128,19 +142,13 @@ impl Source {
 
     pub fn highlight(&mut self, text: &str) -> Text<'static> {
         let mut output = Text::default();
-        // Treat CR, LF and CRLF like the ANSI decoder.
-        let mut rest = text;
-        while !rest.is_empty() {
-            let end = rest.find(['\r', '\n']).unwrap_or(rest.len());
-            let line = &rest[..end];
-            rest = rest[end..].strip_prefix('\r').unwrap_or(&rest[end..]);
-            rest = rest.strip_prefix('\n').unwrap_or(rest);
+        for line in lines(text) {
             output.lines.push(self.line(line));
         }
         output
     }
 
-    fn line(&mut self, line: &str) -> Line<'static> {
+    pub fn line(&mut self, line: &str) -> Line<'static> {
         // Keep pathological minified lines readable without running the grammar on them.
         if line.len() > 16 * 1024 {
             return Line::from(line.to_owned());

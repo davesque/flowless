@@ -1,12 +1,22 @@
 use super::*;
 use crate::pager::KeyCode;
+use crate::pretty::Format;
 use std::io::Write;
 use tempfile::tempfile;
 
 fn fixture(data: &[u8], records: bool) -> Window {
     let mut file = tempfile().unwrap();
     file.write_all(data).unwrap();
-    Window::new(file, ColorMode::Never, Syntax::Detect, records).unwrap()
+    Window::new(
+        file,
+        ColorMode::Never,
+        Syntax::Detect,
+        Settings {
+            format: if records { Format::Jsonl } else { Format::Json },
+            ..Default::default()
+        },
+    )
+    .unwrap()
 }
 
 fn page(window: &mut Window, pager: &mut Pager) {
@@ -41,7 +51,7 @@ fn scrolling_in_both_directions_evicts_pages_without_losing_rows() {
 fn checkpointed_json_matches_whole_file_from_either_direction() {
     let item = r#"{"x":"{a,b} \" [\"] ☃ \\","nest":[1.00,true,{}]}"#;
     let data = format!(r#"{{"list":[{}]}}"#, vec![item; 1400].join(","));
-    let expected = pretty::json(data.as_bytes()).unwrap();
+    let expected = pretty::json(data.as_bytes(), 2).unwrap();
     let mut window = fixture(data.as_bytes(), false);
     window.pretty = true;
     for back in [false, true] {
@@ -54,9 +64,9 @@ fn checkpointed_json_matches_whole_file_from_either_direction() {
             let (next, bytes) = window.read(edge, back).unwrap();
             assert_ne!(next.offset, edge.offset);
             if back {
-                chunks.push_front(pretty::fragment(&bytes, next.context).unwrap());
+                chunks.push_front(pretty::fragment(&bytes, next.context, 2).unwrap());
             } else {
-                chunks.push_back(pretty::fragment(&bytes, edge.context).unwrap());
+                chunks.push_back(pretty::fragment(&bytes, edge.context, 2).unwrap());
             }
             edge = next;
         }
@@ -333,7 +343,7 @@ fn damaged_boundaries_make_progress_and_preserve_bytes_in_both_directions() {
                     };
                     assert_eq!(next.context, Context::default().scan(consumed, back).0);
                     let context = if back { next.context } else { edge.context };
-                    if let Some(formatted) = pretty::fragment(&chunk, context) {
+                    if let Some(formatted) = pretty::fragment(&chunk, context, 2) {
                         assert!(formatted.len() <= chunk.len() * 258 + 1);
                     }
                     edge = next;
@@ -460,4 +470,72 @@ mod generated {
             }
         }
     }
+}
+
+#[test]
+fn large_csv_keeps_quoted_records_together_from_either_end() {
+    let row = "a,\"b\n\"\"c\"\"\"\r\n";
+    let bytes = row.repeat(32000);
+    let mut file = tempfile().unwrap();
+    file.write_all(bytes.as_bytes()).unwrap();
+    let settings = Settings {
+        format: Format::Csv,
+        indent: 4,
+    };
+    let mut window = Window::new(file, ColorMode::Never, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    for key in [KeyCode::Home, KeyCode::End] {
+        pager.handle(key.into());
+        page(&mut window, &mut pager);
+        assert!(pager.formatted);
+        assert!(
+            pager
+                .visible()
+                .all(|r| r.line.to_string() == "a    b\\n\"c\"")
+        );
+        let page = window.current(&pager).unwrap();
+        assert_eq!(page.start.offset as usize % row.len(), 0);
+        assert_eq!(page.end.offset as usize % row.len(), 0);
+    }
+}
+
+#[test]
+fn patch_pages_carry_syntax_forward_and_recover_headers_after_a_jump() {
+    let header = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -0,0 +1,900 @@\n";
+    let data = format!("{header}{}", "+fn hello() {}\n".repeat(900));
+    let mut file = tempfile().unwrap();
+    file.write_all(data.as_bytes()).unwrap();
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, Settings::default()).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    page(&mut window, &mut pager);
+    let first = pager.document.lines[4].clone();
+    assert!(first.spans[1].style.fg.is_some());
+    let edge = window.pages.back().unwrap().end;
+    window.load(edge, false, &mut pager).unwrap();
+    assert_eq!(pager.document.lines.len(), 904);
+    assert_eq!(pager.document.lines.last(), Some(&first));
+    pager.handle(KeyCode::Char('G').into());
+    page(&mut window, &mut pager);
+    assert_eq!(pager.document.lines.last(), Some(&first));
+}
+
+#[test]
+fn patch_jump_in_a_huge_hunk_keeps_change_colors_without_scanning_the_file() {
+    let mut file = tempfile().unwrap();
+    writeln!(file, "@@ -0,0 +1,30000 @@").unwrap();
+    file.write_all("+hello world\n".repeat(30000).as_bytes())
+        .unwrap();
+    let mut window = Window::new(file, ColorMode::Diff, Syntax::Off, Settings::default()).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.jump = Some(true);
+    page(&mut window, &mut pager);
+    assert!(window.pages.front().unwrap().start.offset > LIMIT);
+    assert!(
+        pager
+            .document
+            .lines
+            .iter()
+            .all(|l| l.spans[0].style.bg.is_some())
+    );
 }
