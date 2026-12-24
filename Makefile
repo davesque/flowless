@@ -1,0 +1,34 @@
+RUSTFMT_FLAGS := --config imports_layout=Vertical
+
+.PHONY: check
+check:
+	cargo check --workspace --all-targets --locked
+
+.PHONY: format
+format:
+	cargo fmt --all -- $(RUSTFMT_FLAGS)
+
+.PHONY: lint
+lint:
+	cargo fmt --all --check -- $(RUSTFMT_FLAGS)
+	cargo clippy --workspace --all-targets --locked -- -D warnings
+
+.PHONY: test
+test:
+	cargo test --workspace --locked
+
+.PHONY: build
+build:
+	cargo build --workspace --locked
+
+.PHONY: run
+run:
+	cargo run --locked
+
+.PHONY: demo
+demo:
+	seq 1 1000 | cargo run --quiet --locked -- -n 3
+
+.PHONY: test-diff
+test-diff:
+	cargo test --locked -- --ignored delta_preserves_markers

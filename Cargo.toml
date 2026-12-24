@@ -1,0 +1,14 @@
+[package]
+name = "flowless"
+version = "0.1.0"
+edition = "2024"
+description = "Read files and Git patches in continuous terminal columns"
+publish = false
+
+[dependencies]
+ansi-to-tui = "8"
+clap = { version = "4", features = ["derive"] }
+# On macOS, read keys from the terminal even when stdin is a Git pipe.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+unicode-width = "0.2"
