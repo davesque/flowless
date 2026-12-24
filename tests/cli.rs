@@ -115,3 +115,65 @@ fn pretty_redirect_formats_one_value_or_preserves_the_input() {
     }
     assert_eq!(run(&["-p", "--diff"]).status.code(), Some(2));
 }
+
+#[test]
+fn jsonl_redirect_preserves_bad_records_and_formats_neighbors() {
+    use std::{
+        io::Write,
+        process::Stdio,
+    };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flowless"))
+        .args(["--jsonl", "--no-color"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"\x1b[32m[1]\x1b[m\r\nbad\n[2]")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"[\n  1\n]\nbad\n[\n  2\n]\n");
+}
+
+#[test]
+fn large_json_redirects_keep_literal_content_across_buffer_boundaries() {
+    use std::{
+        io::Write,
+        process::Stdio,
+    };
+    let raw = format!(
+        r#"{{"key":"{}","a":1.00}}"#,
+        r#"abc \" [ , \\ "#.repeat(25000)
+    );
+    let expected = format!(
+        "{{\n  \"key\": \"{}\",\n  \"a\": 1.00\n}}\n",
+        r#"abc \" [ , \\ "#.repeat(25000)
+    );
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), &raw).unwrap();
+    let output = run(&["-p", file.path().to_str().unwrap()]);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, expected.as_bytes());
+
+    for args in [&["-p"][..], &["-p", "--no-color"][..]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_flowless"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(raw.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+}

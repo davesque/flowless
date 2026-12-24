@@ -4,6 +4,7 @@ use std::{
         self,
         Read,
         Seek,
+        Write,
     },
     sync::mpsc::{
         self,
@@ -12,6 +13,23 @@ use std::{
     },
     thread,
 };
+
+use crate::{
+    decoder::{
+        ColorMode,
+        Decoder,
+    },
+    highlight,
+    pager::{
+        Pager,
+        window::{
+            LIMIT,
+            Window,
+        },
+    },
+    syntax::Syntax,
+};
+use ratatui::layout::Rect;
 
 const BATCH: usize = 1024 * 1024;
 
@@ -80,6 +98,120 @@ impl Input {
             Self::Closed => {}
         }
         Ok(())
+    }
+}
+
+/// Retain small documents for exact row counts. Large files use direct
+/// seeks, while large pipes spill their history to an anonymous file.
+pub struct Document {
+    input: Input,
+    bytes: Vec<u8>,
+    decoder: Decoder,
+    window: Option<Window>,
+    mode: ColorMode,
+    syntax: Syntax,
+    records: bool,
+    whole_patch: bool,
+}
+
+impl Document {
+    pub fn open(
+        mut input: Input,
+        mode: ColorMode,
+        syntax: Syntax,
+        records: bool,
+    ) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        let mut large = false;
+        if let Input::File(file) = &mut input {
+            let len = file.metadata()?.len();
+            large = mode != ColorMode::Diff && len > LIMIT;
+            file.take(if large { 8192 } else { len })
+                .read_to_end(&mut bytes)?;
+        }
+        let mut doc = Self {
+            input,
+            bytes,
+            decoder: Decoder::new(mode).with_syntax(syntax),
+            window: None,
+            mode,
+            syntax,
+            records,
+            whole_patch: mode == ColorMode::Diff,
+        };
+        if large {
+            doc.promote()?;
+            if doc.whole_patch
+                && let Input::File(file) = &mut doc.input
+            {
+                file.read_to_end(&mut doc.bytes)?;
+            }
+        }
+        Ok(doc)
+    }
+
+    fn promote(&mut self) -> io::Result<()> {
+        let head = &self.bytes[..self.bytes.len().min(8192)];
+        if self.mode == ColorMode::Auto
+            && !matches!(self.syntax, Syntax::Explicit(_))
+            && highlight::is_patch(&String::from_utf8_lossy(head))
+        {
+            self.whole_patch = true;
+            return Ok(());
+        }
+        let file = match &self.input {
+            Input::File(file) => file.try_clone()?,
+            _ => {
+                let mut file = tempfile::tempfile()?;
+                file.write_all(&self.bytes)?;
+                file
+            }
+        };
+        self.window = Some(Window::new(file, self.mode, self.syntax, self.records)?);
+        self.bytes = Vec::new();
+        Ok(())
+    }
+
+    pub fn empty_pipe(&self) -> bool {
+        self.window.is_none() && self.bytes.is_empty() && matches!(self.input, Input::Closed)
+    }
+
+    pub fn active(&self, following: bool) -> bool {
+        self.input.active(following)
+    }
+
+    pub fn poll(&mut self, following: bool) -> io::Result<()> {
+        if (self.window.is_none() || matches!(self.input, Input::Stream(_)))
+            && self.active(following)
+        {
+            self.input.update(&mut self.bytes)?;
+        }
+        Ok(())
+    }
+
+    pub fn refresh(&mut self, pager: &mut Pager, area: Rect) -> io::Result<bool> {
+        if self.window.is_none() && !self.whole_patch && self.bytes.len() as u64 > LIMIT {
+            self.promote()?;
+        }
+        if let Some(window) = &mut self.window {
+            let appended = !self.bytes.is_empty();
+            if appended {
+                window.append(&self.bytes, pager)?;
+                self.bytes.clear();
+            }
+            return Ok(window.sync(pager, area)? || appended);
+        }
+        if let Some(update) = self.decoder.view_input(
+            &self.bytes,
+            self.active(pager.following),
+            pager.pretty,
+            self.records,
+        )? {
+            pager.update(update);
+            pager.formatted = self.decoder.formatted;
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 

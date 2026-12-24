@@ -68,6 +68,42 @@ impl Decoder {
         self
     }
 
+    pub fn view_input(
+        &mut self,
+        input: &[u8],
+        active: bool,
+        pretty: bool,
+        records: bool,
+    ) -> io::Result<Option<DocumentUpdate>> {
+        if !records || !pretty {
+            return self.view(input, active, pretty);
+        }
+        if !self.pretty {
+            *self = Self::new(self.mode).with_syntax(self.syntax);
+        }
+        if input.len() < self.seen {
+            *self = Self::new(self.mode).with_syntax(self.syntax);
+        } else if input.len() == self.seen {
+            return Ok(None);
+        }
+        self.seen = input.len();
+        self.pretty = true;
+        self.formatted = true;
+        let tail = &input[self.offset..];
+        let done = tail.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        self.offset += done;
+        let from_line = self.line;
+        let strip = self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_));
+        let mut formatted = pretty::records(&tail[..done], strip);
+        self.line += formatted.iter().filter(|&&b| b == b'\n').count();
+        formatted.extend(pretty::records(&tail[done..], strip));
+        let mut update = Self::new(self.mode)
+            .with_syntax(self.syntax)
+            .decode(&formatted)?;
+        update.from_line = from_line;
+        Ok(Some(update))
+    }
+
     pub fn view(
         &mut self,
         input: &[u8],
@@ -311,6 +347,20 @@ mod tests {
                 colored
             );
         }
+    }
+
+    #[test]
+    fn jsonl_tracks_original_offsets_through_ansi_and_truncation() {
+        let mut decoder = Decoder::new(ColorMode::Never);
+        let mut read = |data: &[u8]| decoder.view_input(data, true, true, true).unwrap().unwrap();
+        let mut bytes = b"\x1b[32m[1]\x1b[m\n[2,".to_vec();
+        let first = read(&bytes);
+        assert_eq!(first.text.lines[1].to_string(), "  1");
+        bytes.extend(b"3]\n");
+        assert_eq!(read(&bytes).from_line, 3);
+        let replacement = read(b"[4]");
+        assert_eq!(replacement.from_line, 0);
+        assert_eq!(replacement.text.lines[1].to_string(), "  4");
     }
 
     #[test]

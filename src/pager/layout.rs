@@ -58,13 +58,17 @@ impl Pager {
     pub(super) fn reflow(&mut self, start: usize) {
         self.rows
             .truncate(self.rows.partition_point(|row| row.source < start));
+        self.wrap_lines(start..self.document.lines.len());
+    }
+
+    pub(super) fn wrap_lines(&mut self, lines: std::ops::Range<usize>) {
         let limit = if self.chop {
             usize::MAX
         } else {
             usize::from(self.width)
         };
-        for (index, line) in self.document.lines.iter().enumerate().skip(start) {
-            wrap(&mut self.rows, index, line, limit);
+        for index in lines {
+            wrap(&mut self.rows, index, &self.document.lines[index], limit);
         }
     }
 

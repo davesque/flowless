@@ -77,6 +77,22 @@ impl Selection {
 }
 
 impl Pager {
+    pub(super) fn shift_selection(&mut self, delta: isize) {
+        if let Some(selection) = &mut self.selection {
+            let shift = |line: usize| {
+                line.checked_add_signed(delta)
+                    .filter(|&i| i < self.document.lines.len())
+            };
+            if let (Some(a), Some(b)) = (shift(selection.anchor.line), shift(selection.head.line)) {
+                selection.anchor.line = a;
+                selection.head.line = b;
+            } else {
+                self.selection = None;
+                self.menu = None;
+            }
+        }
+    }
+
     // Only complete source lines get a background across the column padding.
     pub(super) fn highlight(&self, row: &layout::Row) -> Range<u16> {
         let Some(selection) = self.selection.filter(|s| s.highlights(row.source)) else {

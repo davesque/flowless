@@ -1,6 +1,7 @@
 mod layout;
 mod render;
 mod selection;
+pub mod window;
 use selection::Selection;
 #[cfg(test)]
 mod tests;
@@ -46,6 +47,9 @@ pub struct Pager {
     pub selection_style: Style,
     menu: Option<Rect>,
     notice: Option<String>,
+    jump: Option<bool>,
+    location: Option<String>,
+    pub records: bool,
 }
 
 impl Pager {
@@ -67,9 +71,13 @@ impl Pager {
             help: None,
             rows: Vec::new(),
             selection: None,
-            selection_style: Style::default().bg(Color::Rgb(45, 56, 72)),
+            // Base16 Tomorrow Night, Visual (base01).
+            selection_style: Style::default().bg(Color::Rgb(0x28, 0x2a, 0x2e)),
             menu: None,
             notice: None,
+            jump: None,
+            location: None,
+            records: false,
         }
     }
 
@@ -204,8 +212,15 @@ impl Pager {
             KeyCode::Char('u') => self.top -= half,
             KeyCode::Char('l') => self.top += self.height as isize,
             KeyCode::Char('h') => self.top -= self.height as isize,
-            KeyCode::Char('g') | KeyCode::Home => self.top = 0,
-            KeyCode::Char('G') | KeyCode::End => self.top = self.end(),
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.following = false;
+                self.jump = Some(false);
+                self.top = 0;
+            }
+            KeyCode::Char('G') | KeyCode::End => {
+                self.jump = Some(true);
+                self.top = self.end();
+            }
             _ => {}
         }
         if !matches!(key.code, KeyCode::Char('J' | 'K' | 'E' | 'Y')) {

@@ -84,17 +84,25 @@ impl Pager {
             } else {
                 " flowless ".black().on_cyan().bold()
             },
-            format!(
-                "  {}–{} / {}   {} cols   ",
-                (visible.start + 1).min(visible.end),
-                visible.end,
-                self.rows.len(),
-                self.columns
-            )
+            if let Some(location) = &self.location {
+                format!("  {location}   {} cols   ", self.columns)
+            } else {
+                format!(
+                    "  {}–{} / {}   {} cols   ",
+                    (visible.start + 1).min(visible.end),
+                    visible.end,
+                    self.rows.len(),
+                    self.columns
+                )
+            }
             .white(),
             if self.pretty {
                 if self.formatted {
-                    "JSON   ".cyan()
+                    if self.records {
+                        "JSONL   ".cyan()
+                    } else {
+                        "JSON   ".cyan()
+                    }
                 } else {
                     "Original (JSON unavailable)   ".yellow()
                 }
@@ -166,7 +174,7 @@ const HELP: &[(&str, &str)] = &[
     ("e / y", "Five rows forward / back"),
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
-    ("P", "Toggle JSON pretty-printing"),
+    ("P", "Toggle JSON or JSONL pretty-printing"),
     ("Left drag", "Highlight lines and select text"),
     ("Right-click", "Show Copy on highlighted text"),
     ("c", "Copy the selected text"),

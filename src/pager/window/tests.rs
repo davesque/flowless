@@ -1,0 +1,463 @@
+use super::*;
+use crate::pager::KeyCode;
+use std::io::Write;
+use tempfile::tempfile;
+
+fn fixture(data: &[u8], records: bool) -> Window {
+    let mut file = tempfile().unwrap();
+    file.write_all(data).unwrap();
+    Window::new(file, ColorMode::Never, Syntax::Detect, records).unwrap()
+}
+
+fn page(window: &mut Window, pager: &mut Pager) {
+    window.sync(pager, Rect::new(0, 0, 80, 21)).unwrap();
+}
+
+#[test]
+fn scrolling_in_both_directions_evicts_pages_without_losing_rows() {
+    let data = (0..10000)
+        .map(|i| format!("row {i:05}\n"))
+        .collect::<String>();
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    page(&mut window, &mut pager);
+    for (key, steps) in [
+        ('f', (20..=9980).step_by(20).collect::<Vec<_>>()),
+        ('b', (0..9980).step_by(20).rev().collect()),
+    ] {
+        for expected in steps {
+            pager.handle(KeyCode::Char(key).into());
+            page(&mut window, &mut pager);
+            assert_eq!(
+                pager.visible().next().unwrap().line.to_string(),
+                format!("row {expected:05}")
+            );
+            assert!(window.pages.len() <= 4);
+        }
+    }
+}
+
+#[test]
+fn checkpointed_json_matches_whole_file_from_either_direction() {
+    let item = r#"{"x":"{a,b} \" [\"] ☃ \\","nest":[1.00,true,{}]}"#;
+    let data = format!(r#"{{"list":[{}]}}"#, vec![item; 1400].join(","));
+    let expected = pretty::json(data.as_bytes()).unwrap();
+    let mut window = fixture(data.as_bytes(), false);
+    window.pretty = true;
+    for back in [false, true] {
+        let mut edge = Edge {
+            offset: if back { window.len } else { 0 },
+            ..Edge::default()
+        };
+        let mut chunks = VecDeque::new();
+        while edge.offset != if back { 0 } else { window.len } {
+            let (next, bytes) = window.read(edge, back).unwrap();
+            assert_ne!(next.offset, edge.offset);
+            if back {
+                chunks.push_front(pretty::fragment(&bytes, next.context).unwrap());
+            } else {
+                chunks.push_back(pretty::fragment(&bytes, edge.context).unwrap());
+            }
+            edge = next;
+        }
+        assert_eq!(edge.context, Context::default());
+        let result = chunks.make_contiguous().concat();
+        assert_eq!(result.iter().zip(&expected).position(|(a, b)| a != b), None);
+        assert_eq!(result.len(), expected.len());
+    }
+}
+
+#[test]
+fn raw_and_pretty_jump_to_eof_then_follow_truncation() {
+    let data = format!("[{}{{\"last\":true}}]", r#"{"first":1},"#.repeat(4000));
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), None);
+    page(&mut window, &mut pager);
+    assert!(window.pages.back().unwrap().end.offset < window.len);
+    pager.handle(KeyCode::Char('P').into());
+    page(&mut window, &mut pager);
+    assert_eq!(pager.rows[0].line.to_string(), "[");
+    pager.handle(KeyCode::End.into());
+    page(&mut window, &mut pager);
+    assert!(
+        pager
+            .visible()
+            .any(|r| r.line.to_string() == "    \"last\": true")
+    );
+    pager.handle(KeyCode::Home.into());
+    page(&mut window, &mut pager);
+    assert_eq!(pager.rows[0].line.to_string(), "[");
+    pager.handle(KeyCode::Char('F').into());
+    page(&mut window, &mut pager);
+    window.file.set_len(0).unwrap();
+    page(&mut window, &mut pager);
+    assert!(pager.rows.is_empty());
+    window.file.rewind().unwrap();
+    window.file.write_all(b"[42]").unwrap();
+    page(&mut window, &mut pager);
+    assert_eq!(pager.rows[1].line.to_string(), "  42");
+}
+
+#[test]
+fn records_on_each_side_of_bad_data_are_independent() {
+    let record = b"{\"a\":1}\nbroken\n[2]\n";
+    let mut window = fixture(&record.repeat(1000), true);
+    window.mode = ColorMode::Auto;
+    let mut pager = Pager::new(Text::default(), None);
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    let lines = pager
+        .visible()
+        .take(7)
+        .map(|r| r.line.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(lines, ["{", "  \"a\": 1", "}", "broken", "[", "  2", "]"]);
+    assert!(
+        pager.document.lines[1]
+            .spans
+            .iter()
+            .any(|s| s.style.fg.is_some())
+    );
+}
+
+#[test]
+fn appending_to_cached_tail_replaces_unfinished_record() {
+    let mut window = fixture(b"[1]\n[2,", true);
+    let mut pager = Pager::new(Text::default(), None);
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    window.append(b"3]\n", &mut pager).unwrap();
+    page(&mut window, &mut pager);
+    assert_eq!(pager.rows.len(), 7);
+    assert_eq!(pager.rows[5].line.to_string(), "  3");
+}
+
+#[test]
+fn selection_survives_prepend_and_clears_when_evicted() {
+    use crossterm::event::{
+        KeyModifiers,
+        MouseButton,
+        MouseEvent,
+        MouseEventKind,
+    };
+    let mut window = fixture(&b"abcdefghij\n".repeat(6000), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.handle(KeyCode::End.into());
+    page(&mut window, &mut pager);
+    for (column, kind) in [
+        (0, MouseEventKind::Down(MouseButton::Left)),
+        (2, MouseEventKind::Up(MouseButton::Left)),
+    ] {
+        pager.mouse(
+            MouseEvent {
+                column,
+                row: 0,
+                kind,
+                modifiers: KeyModifiers::NONE,
+            },
+            |_| panic!(),
+        );
+    }
+    for i in 0..5 {
+        pager.top = 0;
+        page(&mut window, &mut pager);
+        if i == 0 {
+            assert!(pager.key(KeyCode::Char('c').into(), |s| {
+                assert_eq!(s, "abc");
+                Ok(())
+            }));
+        }
+    }
+    assert!(pager.selection.is_none());
+}
+
+#[test]
+fn oversized_lines_in_chop_mode_still_fill_the_screen_from_the_end() {
+    let mut window = fixture(&vec![b'x'; MAX_LINE * 6], false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.set_chop(true);
+    pager.handle(KeyCode::End.into());
+    window.sync(&mut pager, Rect::new(0, 0, 30, 5)).unwrap();
+    assert_eq!(pager.visible().count(), 4);
+    assert!(window.pages.len() > 4);
+}
+
+#[test]
+fn seams_avoid_escapes_and_keep_raw_json_line_context() {
+    let data = format!(
+        "[\"{}\\\"{}\",\n1]",
+        "x".repeat(BLOCK - 4),
+        "z".repeat(BLOCK - 4)
+    );
+    let mut window = fixture(data.as_bytes(), false);
+    let (first, bytes) = window.read(Edge::default(), false).unwrap();
+    assert!(!bytes.ends_with(b"\\"));
+    let (next, bytes) = window.read(first, false).unwrap();
+    assert!(!bytes.is_empty());
+    let mut offset = data.find("\\\"").unwrap() as u64 + BLOCK as u64 + 1;
+    while offset <= window.len {
+        let (prev, chunk) = window
+            .read(
+                Edge {
+                    offset,
+                    ..Edge::default()
+                },
+                true,
+            )
+            .unwrap();
+        assert!(prev.offset < offset);
+        assert!(!chunk.is_empty());
+        offset += 1;
+    }
+    assert!(next.offset > first.offset);
+    let mut window = fixture(&b"[1,\n2]\n".repeat(2000), false);
+    let (_, raw) = window.read(Edge::default(), false).unwrap();
+    assert!(raw.ends_with(b"\n"));
+}
+
+#[test]
+fn invisible_blocks_and_escape_runs_still_make_progress() {
+    let mut window = fixture(&b"\x1b[0m".repeat(BLOCK), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    page(&mut window, &mut pager);
+    assert!(!pager.rows.is_empty());
+
+    let data = format!("[\"{}\"]", "\\\\".repeat(BLOCK));
+    let mut window = fixture(data.as_bytes(), false);
+    let (_, chunk) = window
+        .read(
+            Edge {
+                offset: window.len - 2,
+                ..Edge::default()
+            },
+            true,
+        )
+        .unwrap();
+    assert_eq!(chunk.len(), BLOCK);
+}
+
+#[test]
+fn giant_utf8_lines_are_bounded_and_lossless() {
+    let input = "🌎☃".repeat(30000);
+    let mut window = fixture(input.as_bytes(), false);
+    for back in [true, false] {
+        let mut edge = Edge {
+            offset: if back { window.len } else { 0 },
+            ..Edge::default()
+        };
+        while edge.offset != if back { 0 } else { window.len } {
+            let (next, data) = window.read(edge, back).unwrap();
+            assert!(data.len() <= MAX_LINE);
+            assert!(std::str::from_utf8(&data).is_ok());
+            let i = next.offset.min(edge.offset) as usize;
+            assert_eq!(data, input.as_bytes()[i..i + data.len()]);
+            edge = next;
+        }
+    }
+}
+
+// Check both the size and the contents of the live cache. Raw mode must
+// recover every byte in these single-line fixtures, even after a bad seek.
+fn check_cache(window: &Window, pager: &Pager, input: &[u8]) {
+    let first = window.pages.front().unwrap().start;
+    let mut edge = first;
+    let mut lines = 0;
+    for page in &window.pages {
+        assert_eq!(page.start, edge);
+        assert!((1..=BLOCK as u64).contains(&(page.end.offset - edge.offset)));
+        assert!(page.lines > 0);
+        lines += page.lines;
+        edge = page.end;
+    }
+    assert_eq!(lines, pager.document.lines.len());
+    assert!(pager.visible().next().is_some());
+    assert!(window.pages.len() <= 4 + 3 * pager.capacity() as usize);
+    let source = &input[first.offset as usize..edge.offset as usize];
+    let text = pager
+        .document
+        .lines
+        .iter()
+        .map(ToString::to_string)
+        .collect::<String>();
+    if pager.pretty {
+        // A broken string can change the interpretation of whitespace.
+        let tokens = |b: &u8| !b.is_ascii_whitespace();
+        assert!(
+            text.bytes()
+                .filter(tokens)
+                .eq(source.iter().copied().filter(tokens))
+        );
+    } else {
+        assert!(text.as_bytes() == source, "raw view changed the input");
+    }
+}
+
+#[test]
+fn damaged_boundaries_make_progress_and_preserve_bytes_in_both_directions() {
+    // A comma just inside the block limit would normally end the page.
+    let seam = BLOCK - 12;
+    let record = format!("\"{}\",", "a".repeat(seam - 3));
+    let original = format!("[{}0]", record.repeat(8));
+    for back in [false, true] {
+        let boundary = if back {
+            original.len() - seam - 2
+        } else {
+            seam + 1
+        };
+        for at in boundary - 1..=boundary + 1 {
+            for damage in [b"]}".as_slice(), b"\\\"", b"\"", b"[[[", b"\xff", b"\\\\\\"] {
+                let mut bytes = original.as_bytes().to_vec();
+                bytes[at..at + damage.len()].copy_from_slice(damage);
+                let mut window = fixture(&bytes, false);
+                window.pretty = true;
+                let mut edge = Edge {
+                    offset: if back { window.len } else { 0 },
+                    ..Edge::default()
+                };
+                let target = if back { 0 } else { window.len };
+                for _ in 0..32 {
+                    if edge.offset == target {
+                        break;
+                    }
+                    let (next, chunk) = window.read(edge, back).unwrap();
+                    assert_eq!(next.offset.abs_diff(edge.offset), chunk.len() as u64);
+                    assert!(next.offset.abs_diff(target) < edge.offset.abs_diff(target));
+                    let start = edge.offset.min(next.offset) as usize;
+                    assert_eq!(&bytes[start..start + chunk.len()], chunk);
+                    // A bad delimiter may change depth, but checkpoints must
+                    // still agree with a continuous scan from the same end.
+                    let consumed = if back {
+                        &bytes[next.offset as usize..]
+                    } else {
+                        &bytes[..next.offset as usize]
+                    };
+                    assert_eq!(next.context, Context::default().scan(consumed, back).0);
+                    let context = if back { next.context } else { edge.context };
+                    if let Some(formatted) = pretty::fragment(&chunk, context) {
+                        assert!(formatted.len() <= chunk.len() * 258 + 1);
+                    }
+                    edge = next;
+                }
+                assert_eq!(edge.offset, target, "stalled reading from {boundary}");
+            }
+        }
+    }
+}
+
+#[test]
+fn damaged_context_is_discarded_on_jump_and_file_replacement() {
+    let data = format!(r#"{{"start":1,"broken":"{}"#, "a,{}[".repeat(60000));
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    for _ in 0..8 {
+        pager.top = pager.end();
+        page(&mut window, &mut pager);
+        check_cache(&window, &pager, data.as_bytes());
+    }
+    assert!(window.pages.front().unwrap().start.offset > 0);
+    for key in ['G', 'g', 'F'] {
+        pager.handle(KeyCode::Char(key).into());
+        page(&mut window, &mut pager);
+        check_cache(&window, &pager, data.as_bytes());
+        if key == 'g' {
+            assert_eq!(window.pages.front().unwrap().start, Edge::default());
+            assert_eq!(pager.rows[1].line.to_string(), r#"  "start": 1,"#);
+        } else {
+            assert_eq!(
+                window.pages.back().unwrap().end,
+                Edge {
+                    offset: window.len,
+                    ..Edge::default()
+                }
+            );
+        }
+    }
+    window.file.set_len(0).unwrap();
+    window.file.rewind().unwrap();
+    window.file.write_all(br#"{"restored":[42]}"#).unwrap();
+    page(&mut window, &mut pager);
+    assert_eq!(pager.rows[2].line.to_string(), "    42");
+}
+
+mod generated {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn document(symbols: &[char], depth: usize, damage: &str, offset: usize) -> String {
+        let mut value = symbols.iter().collect::<String>();
+        value.push_str(&"x".repeat(128));
+        let quoted = serde_json::to_string(&value).unwrap();
+        let item = format!("{}{}{},", "[".repeat(depth), quoted, "]".repeat(depth));
+        let mut data = format!(
+            r#"{{"head":[{}0],"end":true}}"#,
+            item.repeat(LIMIT as usize / item.len() + 1)
+        );
+        if !damage.is_empty() {
+            let mut index = 1 + offset;
+            while !data.is_char_boundary(index) {
+                index += 1;
+            }
+            data.insert_str(index, damage);
+            // A mutation inside a string can still be legal JSON.
+            data.pop();
+        }
+        assert_eq!(
+            serde_json::from_str::<&serde_json::value::RawValue>(&data).is_ok(),
+            damage.is_empty()
+        );
+        data
+    }
+
+    fn exercise(data: &str, steps: &[(char, u16, u16)]) {
+        let mut window = fixture(data.as_bytes(), false);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.pretty = true;
+        page(&mut window, &mut pager);
+        for &(key, w, h) in steps {
+            pager.handle(KeyCode::Char(key).into());
+            window.sync(&mut pager, Rect::new(0, 0, w, h)).unwrap();
+            check_cache(&window, &pager, data.as_bytes());
+        }
+
+        if pager.pretty {
+            pager.handle(KeyCode::Char('P').into());
+        }
+        for key in [KeyCode::End, KeyCode::Home] {
+            pager.handle(key.into());
+            page(&mut window, &mut pager);
+            check_cache(&window, &pager, data.as_bytes());
+            if key == KeyCode::End {
+                assert_eq!(window.pages.back().unwrap().end.offset, window.len);
+            } else {
+                assert_eq!(window.pages.front().unwrap().start.offset, 0);
+            }
+        }
+    }
+
+    fn steps() -> impl Strategy<Value = Vec<(char, u16, u16)>> {
+        let key = prop::sample::select("gGjkfbJKPSdu".chars().collect::<Vec<_>>());
+        prop::collection::vec((key, 24..120u16, 4..14u16), 3..10)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(12))]
+
+        #[test]
+        fn browsing_valid_and_damaged_files_keeps_raw_text_reachable(
+            symbols in prop::collection::vec(prop::sample::select(
+                vec!['界', 'é', '"', '\\', '[', ']', '{', '}', ',', ':', ' ', 'a']
+            ), 1..40),
+            depth in 0..8usize,
+            damage in prop::sample::select(vec!["]", "}", "\\", "\"", "[}", "{]"]),
+            offset in 0..BLOCK * 2,
+            actions in steps(),
+        ) {
+            for mutation in ["", damage] {
+                let data = document(&symbols, depth, mutation, offset);
+                exercise(&data, &actions);
+            }
+        }
+    }
+}

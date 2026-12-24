@@ -34,8 +34,8 @@ terminal cells. It accounts for dividers, avoids empty columns on short
 inputs, and adjusts when you resize the terminal.
 
 Use `-n 3` or `--columns 3` to request three columns instead. Long lines
-wrap to the column width. The status bar counts displayed rows, including
-wrapped continuations.
+wrap to the column width. For small inputs the status bar counts display rows,
+including wrapped continuations.
 
 | Keys | Movement |
 | --- | --- |
@@ -51,7 +51,7 @@ wrapped continuations.
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
-| `P` | Toggle JSON pretty-printing |
+| `P` | Toggle JSON or JSON Lines pretty-printing |
 | `F` | Jump to the end and follow new lines, or stop following |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
@@ -119,20 +119,50 @@ Press Right to inspect a long line without wrapping. All columns share
 the same horizontal position. Press `S` to return to wrapped text.
 Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 
-## Pretty-print JSON
+## Pretty-print JSON and JSON Lines
 
 Use `-p` or `--pretty` for two-space indentation. Press `P` to switch
-between the formatted view and the original input.
+between formatted and original text. Key order, duplicate keys, string
+escapes, and the spelling of numbers stay intact.
 
 ```bash
 flowless -p response.json
-printf '%s\n' '{"items":[1,2]}' | flowless --pretty
+flowless -p events.ndjson
+printf '%s\n' '{"id":1}' '{"id":2}' | flowless --jsonl
 ```
 
-Flowless formats one complete JSON value at a time, preserving key order,
-duplicate keys, string escapes, and number spelling. Incomplete or invalid
-input, multiple JSON documents, and nesting beyond 128 levels stay in
-their original form. For pipes, the view updates as more input arrives.
+For `.jsonl` and `.ndjson` files, `-p` formats each line independently.
+Use `--jsonl` for the same behavior on a pipe or a file with another name.
+Malformed records stay visible and formatting resumes on the next line.
+For single JSON documents up to 256 KiB, incomplete or invalid input and
+nesting beyond 128 levels stay in their original form.
+
+## Browse large files
+
+Open a large file directly for fast startup and seeking. Press `G` to jump
+to the end, `g` to return to the start, or `F` to follow new records.
+
+```bash
+flowless application.log
+flowless -p huge.json
+flowless -F -p events.jsonl
+```
+
+Above 256 KiB, Flowless keeps a moving window of text around the screen.
+The status bar shows the byte range of the block containing the top row
+and the total input size. Automatic column widths use a local sample.
+A selection clears when one of its endpoints leaves the cache.
+
+Large JSON documents starting with `{` or `[` are formatted as you browse.
+Flowless assumes the document is well formed, so malformed input can show
+incorrect indentation. Very long lines can break across blocks. JSON Lines
+records larger than 64 KiB may appear as unformatted fragments. Multiline
+syntax colors can restart at block boundaries.
+
+Large pipes use a temporary file for scrollback. Allow disk space for
+the full stream. Closing Flowless releases the file. Git patches detected
+in the first 8 KiB and inputs opened with `--diff` still use whole-input
+buffering for Delta.
 
 ## Syntax highlighting
 
@@ -171,9 +201,10 @@ colors in other input unless you explicitly replace or remove them.
 - `flowless --no-color` removes input colors and shows a monochrome pager.
 
 Redirecting output to a file or pipe preserves the original bytes by
-default. Use `--no-color` to strip ANSI escapes. With `--pretty`, Flowless
-waits for the complete input and writes formatted JSON with a final newline
-when possible.
+default. Use `--no-color` to strip ANSI escapes. Redirected JSON Lines
+output is written one record at a time. For a single document, `--pretty`
+checks the complete input before writing formatted JSON with a final
+newline. Large single-document pipes can use temporary disk space.
 
 ## Development
 

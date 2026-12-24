@@ -389,3 +389,96 @@ fn pretty_pipe_waits_for_a_complete_document() {
     term.expect("[1,2] []");
     term.quit();
 }
+
+#[test]
+fn large_file_jumps_across_sparse_gap_and_follows_new_records() {
+    use std::io::{
+        Seek,
+        SeekFrom,
+    };
+    let mut file = NamedTempFile::with_suffix(".ndjson").unwrap();
+    let block = b"{\"id\":1}\n".repeat(1200);
+    file.write_all(&block).unwrap();
+    // A sparse gap exercises 64-bit seeks without writing gigabytes.
+    file.seek(SeekFrom::Start(5_u64 << 30)).unwrap();
+    file.write_all(&block).unwrap();
+    writeln!(file, "{{\"id\":987654}}").unwrap();
+
+    let mut term = Terminal::start(flowless().args(["--no-color", "-p"]).arg(file.path()));
+    term.expect("bytes 1–");
+    assert!(term.parser.screen().contents().contains("\"id\": 1"));
+    term.key(b'G');
+    term.expect("\"id\": 987654");
+    term.key(b'P');
+    term.expect("{\"id\":987654}");
+    term.key(b'g');
+    term.expect("bytes 1–");
+    term.key(b'F');
+    term.expect("FOLLOW");
+    writeln!(file, "{{\"id\":555555}}").unwrap();
+    term.expect("{\"id\":555555}");
+    term.quit();
+}
+
+#[test]
+fn jsonl_pipe_updates_partial_records_and_preserves_malformed_lines() {
+    let mut term = Terminal::start(
+        flowless()
+            .args(["--jsonl", "--no-color"])
+            .stdin(Stdio::piped()),
+    );
+    let mut input = term.child.stdin.take().unwrap();
+    input.write_all(b"[1]\nbad\n{\"ready\":").unwrap();
+    term.expect("{\"ready\":");
+    input.write_all(b"true}\n").unwrap();
+    term.expect("\"ready\": true");
+    assert!(term.parser.screen().contents().contains("bad"));
+    term.key(b'P');
+    term.expect("{\"ready\":true}");
+    term.quit();
+}
+
+#[test]
+fn large_pipe_remains_seekable_after_eof() {
+    let mut term = Terminal::start(flowless().arg("--no-color").stdin(Stdio::piped()));
+    let mut input = term.child.stdin.take().unwrap();
+    input.write_all(b"first-row\n").unwrap();
+    input.write_all(&b"body-body-body\n".repeat(24000)).unwrap();
+    term.expect("bytes 1–");
+    term.key(b'F');
+    term.expect("FOLLOW");
+    input.write_all(b"final-row\n").unwrap();
+    drop(input);
+    term.expect("final-row");
+    term.key(b'g');
+    term.expect("first-row");
+    term.quit();
+}
+
+#[test]
+fn malformed_large_json_can_jump_to_end_and_return_to_raw_text() {
+    for (tail, marker) in [
+        (r#""end":"MISSING-ROOT""#, "MISSING-ROOT"),
+        (r#""end":{"nested":[1,2},"tag":"MISMATCH"]}"#, "MISMATCH"),
+        (r#""end":"UNCLOSED"#, "UNCLOSED"),
+    ] {
+        let mut file = NamedTempFile::with_suffix(".json").unwrap();
+        write!(
+            file,
+            r#"{{"start":"BEGIN","values":[{}0],{tail}"#,
+            "123456789,".repeat(30000)
+        )
+        .unwrap();
+        let mut term = Terminal::start(flowless().args(["-p", "--no-color"]).arg(file.path()));
+        term.expect("BEGIN");
+        term.key(b'G');
+        term.expect(marker);
+        term.key(b'P');
+        term.expect(tail);
+        term.key(b'g');
+        term.expect(r#"{"start":"BEGIN""#);
+        term.key(b'P');
+        term.expect(r#""start": "BEGIN""#);
+        term.quit();
+    }
+}
