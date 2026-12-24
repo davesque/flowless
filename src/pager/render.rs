@@ -92,6 +92,15 @@ impl Pager {
                 self.columns
             )
             .white(),
+            if self.pretty {
+                if self.formatted {
+                    "JSON   ".cyan()
+                } else {
+                    "Original (JSON unavailable)   ".yellow()
+                }
+            } else {
+                Span::default()
+            },
             if self.chop {
                 format!("x+{}   S wrap   ", self.left).cyan()
             } else {
@@ -157,6 +166,7 @@ const HELP: &[(&str, &str)] = &[
     ("e / y", "Five rows forward / back"),
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
+    ("P", "Toggle JSON pretty-printing"),
     ("Left drag", "Highlight lines and select text"),
     ("Right-click", "Show Copy on highlighted text"),
     ("c", "Copy the selected text"),

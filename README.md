@@ -51,6 +51,7 @@ wrapped continuations.
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
+| `P` | Toggle JSON pretty-printing |
 | `F` | Jump to the end and follow new lines, or stop following |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
@@ -118,6 +119,21 @@ Press Right to inspect a long line without wrapping. All columns share
 the same horizontal position. Press `S` to return to wrapped text.
 Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 
+## Pretty-print JSON
+
+Use `-p` or `--pretty` for two-space indentation. Press `P` to switch
+between the formatted view and the original input.
+
+```bash
+flowless -p response.json
+printf '%s\n' '{"items":[1,2]}' | flowless --pretty
+```
+
+Flowless formats one complete JSON value at a time, preserving key order,
+duplicate keys, string escapes, and number spelling. Incomplete or invalid
+input, multiple JSON documents, and nesting beyond 128 levels stay in
+their original form. For pipes, the view updates as more input arrives.
+
 ## Syntax highlighting
 
 Open a file with `flowless src/main.rs` or `flowless Cargo.toml` to see
@@ -154,8 +170,10 @@ colors in other input unless you explicitly replace or remove them.
   highlighting, even without a Git header.
 - `flowless --no-color` removes input colors and shows a monochrome pager.
 
-Redirecting output to a file or pipe preserves the original bytes unless
-you use `--no-color`, which strips ANSI escapes.
+Redirecting output to a file or pipe preserves the original bytes by
+default. Use `--no-color` to strip ANSI escapes. With `--pretty`, Flowless
+waits for the complete input and writes formatted JSON with a final newline
+when possible.
 
 ## Development
 

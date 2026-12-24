@@ -355,3 +355,37 @@ fn mouse_wheel_shows_padding_at_both_edges() {
     assert_eq!(term.parser.screen().cell(7, 0).unwrap().contents(), "~");
     term.quit();
 }
+
+#[test]
+fn pretty_json_toggles_without_changing_the_file() {
+    let file = NamedTempFile::with_suffix(".json").unwrap();
+    let raw = r#"{"items":[1,2]}"#;
+    fs::write(file.path(), raw).unwrap();
+    let mut term = Terminal::start(flowless().arg("-p").arg(file.path()));
+    term.expect("1–6 / 6");
+    assert!(
+        term.parser
+            .screen()
+            .contents()
+            .contains("  \"items\": [\n    1,\n    2")
+    );
+    term.key(b'P');
+    term.expect(raw);
+    term.key(b'P');
+    term.expect("1–6 / 6");
+    term.quit();
+    assert_eq!(fs::read_to_string(file.path()).unwrap(), raw);
+}
+
+#[test]
+fn pretty_pipe_waits_for_a_complete_document() {
+    let mut term = Terminal::start(flowless().arg("--pretty").stdin(Stdio::piped()));
+    let mut input = term.child.stdin.take().unwrap();
+    input.write_all(b"[1,").unwrap();
+    term.expect("[1,");
+    input.write_all(b"2]").unwrap();
+    term.expect("1–4 / 4");
+    input.write_all(b" []").unwrap();
+    term.expect("[1,2] []");
+    term.quit();
+}

@@ -81,3 +81,37 @@ fn language_options_are_validated() {
     assert!(output.status.success());
     assert_eq!(output.stdout, include_bytes!("../Cargo.toml"));
 }
+
+#[test]
+fn pretty_redirect_formats_one_value_or_preserves_the_input() {
+    use std::{
+        io::Write,
+        process::Stdio,
+    };
+    for (flags, input, expected) in [
+        (&["-p"][..], "[1,2]", "[\n  1,\n  2\n]\n"),
+        (
+            &["--pretty", "--no-color"][..],
+            "\x1b[31m[3]\x1b[m",
+            "[\n  3\n]\n",
+        ),
+        (&["--pretty"][..], "{broken", "{broken"),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_flowless"))
+            .args(flags)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, expected.as_bytes());
+    }
+    assert_eq!(run(&["-p", "--diff"]).status.code(), Some(2));
+}

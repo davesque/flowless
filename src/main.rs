@@ -3,6 +3,7 @@ mod decoder;
 mod highlight;
 mod input;
 mod pager;
+mod pretty;
 mod syntax;
 
 use std::{
@@ -11,6 +12,7 @@ use std::{
         self,
         IsTerminal,
         Read,
+        Write,
     },
     num::NonZeroU16,
     path::PathBuf,
@@ -47,7 +49,7 @@ use syntax::{
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. F follows new lines. Ctrl+C or Ctrl+X stops following. ? shows help. q quits."
+    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. P toggles JSON formatting. F follows new lines. Ctrl+C or Ctrl+X stops following. ? shows help. q quits."
 )]
 struct Options {
     /// Fix the column count (default: fit columns to text and terminal size)
@@ -69,6 +71,10 @@ struct Options {
     /// Start at the end and follow new lines (also +F)
     #[arg(short = 'F', long)]
     follow: bool,
+
+    /// Pretty-print a single JSON document with two-space indentation
+    #[arg(short = 'p', long, conflicts_with = "diff")]
+    pretty: bool,
 
     /// Highlight as a language by name or extension (e.g. rust, py, json)
     #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG")]
@@ -128,6 +134,14 @@ impl Options {
 
     fn redirect(&self, mut input: impl Read) -> io::Result<()> {
         let mut output = io::stdout().lock();
+        if self.pretty {
+            let mut bytes = Vec::new();
+            input.read_to_end(&mut bytes)?;
+            if self.no_color {
+                bytes = anstream::adapter::strip_bytes(&bytes).into_vec();
+            }
+            return output.write_all(&pretty::json(&bytes).unwrap_or(bytes));
+        }
         if self.color_mode() == ColorMode::Never {
             io::copy(&mut input, &mut anstream::StripStream::new(output))?;
         } else {
@@ -191,6 +205,7 @@ fn run(
     );
     pager.set_chop(options.chop_long_lines);
     pager.following = options.follow;
+    pager.pretty = options.pretty;
     pager.scroll_past_start = options.scroll_past_start;
     pager.scroll_past_end = options.scroll_past_end;
     let mode = options.color_mode();
@@ -204,8 +219,9 @@ fn run(
             return Ok(());
         }
         let active = input.active(pager.following);
-        if let Some(update) = decoder.refresh(&bytes, active)? {
+        if let Some(update) = decoder.view(&bytes, active, pager.pretty)? {
             pager.update(update);
+            pager.formatted = decoder.formatted;
             redraw = true;
         }
         if redraw {

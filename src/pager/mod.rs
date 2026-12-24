@@ -36,6 +36,8 @@ pub struct Pager {
     pub scroll_past_start: bool,
     pub scroll_past_end: bool,
     pub following: bool,
+    pub pretty: bool,
+    pub formatted: bool,
     chop: bool,
     left: usize,
     help: Option<usize>,
@@ -58,6 +60,8 @@ impl Pager {
             scroll_past_start: false,
             scroll_past_end: false,
             following: false,
+            pretty: false,
+            formatted: false,
             chop: false,
             left: 0,
             help: None,
@@ -184,6 +188,7 @@ impl Pager {
                 return true;
             }
             KeyCode::Char('?') => self.help = Some(0),
+            KeyCode::Char('P') => self.pretty = !self.pretty,
             KeyCode::Char('S') => self.set_chop(!self.chop),
             KeyCode::Right => self.pan(true),
             KeyCode::Left => self.pan(false),

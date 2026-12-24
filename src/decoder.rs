@@ -15,6 +15,7 @@ use ratatui::{
 
 use crate::{
     highlight,
+    pretty,
     syntax::{
         Source,
         Syntax,
@@ -42,6 +43,8 @@ pub struct Decoder {
     syntax: Syntax,
     source: Option<Source>,
     seen: usize,
+    pretty: bool,
+    pub formatted: bool,
     // Only Delta needs the full history. Remember the last highlighted input
     // length so a quiet poll can flush any batches that arrived since then.
     last_patch: Option<(usize, Instant)>,
@@ -63,6 +66,56 @@ impl Decoder {
     pub fn with_syntax(mut self, syntax: Syntax) -> Self {
         self.syntax = syntax;
         self
+    }
+
+    pub fn view(
+        &mut self,
+        input: &[u8],
+        active: bool,
+        pretty: bool,
+    ) -> io::Result<Option<DocumentUpdate>> {
+        if self.pretty != pretty {
+            *self = Self::new(self.mode).with_syntax(self.syntax);
+        }
+        if pretty && self.seen != input.len() {
+            let clean;
+            let source = if input.contains(&0x1b)
+                && (self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)))
+            {
+                clean = anstream::adapter::strip_bytes(input).into_vec();
+                &clean
+            } else {
+                input
+            };
+            if let Some(json) = pretty::json(source) {
+                // Formatted offsets cannot be used to resume decoding raw bytes.
+                let syntax = match (self.mode, self.syntax) {
+                    (ColorMode::Auto, Syntax::Explicit(_)) => self.syntax,
+                    (ColorMode::Auto | ColorMode::Diff, _) => {
+                        Syntax::File(crate::syntax::language("json").unwrap())
+                    }
+                    _ => Syntax::Off,
+                };
+                let update = Self::new(ColorMode::Auto)
+                    .with_syntax(syntax)
+                    .decode(&json)?;
+                self.pretty = true;
+                self.formatted = true;
+                self.seen = input.len();
+                self.last_patch = None;
+                return Ok(Some(update));
+            }
+            if self.formatted {
+                *self = Self::new(self.mode).with_syntax(self.syntax);
+                if input.is_empty() {
+                    self.pretty = true;
+                    return Ok(Some(DocumentUpdate::default()));
+                }
+            }
+        }
+        let update = self.refresh(input, active)?;
+        self.pretty = pretty;
+        Ok(update)
     }
 
     pub fn refresh(&mut self, input: &[u8], active: bool) -> io::Result<Option<DocumentUpdate>> {
@@ -208,6 +261,57 @@ fn ansi(bytes: &[u8], initial: Style) -> io::Result<Text<'static>> {
 mod tests {
     use super::*;
     use crate::pager::Pager;
+
+    #[test]
+    fn pretty_stream_switches_between_original_and_formatted_without_stale_offsets() {
+        let mut decoder = Decoder::new(ColorMode::Never);
+        let mut view = |bytes: &[u8], pretty| {
+            decoder.view(bytes, true, pretty).unwrap().map(|update| {
+                assert_eq!(update.from_line, 0);
+                update
+                    .text
+                    .lines
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        };
+        assert_eq!(view(b"[1,", true).unwrap(), "[1,");
+        assert_eq!(view(b"[1,2]", true).unwrap(), "[\n  1,\n  2\n]");
+        assert_eq!(view(b"[1,2]", true), None);
+        assert_eq!(view(b"[1,2] []", true).unwrap(), "[1,2] []");
+        assert_eq!(view(b"[3]", true).unwrap(), "[\n  3\n]");
+        assert_eq!(view(b"", true).unwrap(), "");
+        assert_eq!(view(b"\x1b[32m[4]\x1b[m", true).unwrap(), "[\n  4\n]");
+        assert_eq!(view(b"\x1b[32m[4]\x1b[m", false).unwrap(), "[4]");
+    }
+
+    #[test]
+    fn pretty_json_respects_color_modes_and_explicit_language() {
+        for (mode, syntax, colored) in [
+            (ColorMode::Auto, Syntax::Off, true),
+            (
+                ColorMode::Auto,
+                Syntax::Explicit(crate::syntax::language("json").unwrap()),
+                true,
+            ),
+            (ColorMode::Preserve, Syntax::Off, false),
+            (ColorMode::Never, Syntax::Off, false),
+        ] {
+            let mut decoder = Decoder::new(mode).with_syntax(syntax);
+            let text = decoder
+                .view(br#"{"a":1}"#, false, true)
+                .unwrap()
+                .unwrap()
+                .text;
+            assert_eq!(text.lines[1].to_string(), "  \"a\": 1");
+            assert_eq!(
+                text.lines[1].spans.iter().any(|s| s.style.fg.is_some()),
+                colored
+            );
+        }
+    }
 
     #[test]
     fn only_batches_busy_patch_streams() {
