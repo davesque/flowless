@@ -164,7 +164,7 @@ impl Pager {
         use MouseEventKind::*;
         if matches!(event.kind, ScrollUp | ScrollDown) {
             self.menu = None;
-            let step = if event.kind == ScrollDown { 3 } else { -3 };
+            let step = if event.kind == ScrollDown { 1 } else { -1 };
             if let Some(scroll) = &mut self.help {
                 *scroll = scroll.saturating_add_signed(step);
             } else {

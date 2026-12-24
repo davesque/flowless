@@ -160,7 +160,7 @@ const HELP: &[(&str, &str)] = &[
     ("Left drag", "Highlight lines and select text"),
     ("Right-click", "Show Copy on highlighted text"),
     ("c", "Copy the selected text"),
-    ("Wheel", "Scroll three rows, even past file edges"),
+    ("Wheel", "Scroll one row, even past file edges"),
     ("h / l", "Previous / next column"),
     ("Left / Right", "Pan long lines by half a column"),
     ("S", "Toggle wrapping and reset horizontal position"),

@@ -348,10 +348,10 @@ fn mouse_wheel_shows_padding_at_both_edges() {
     let mut term = Terminal::start(flowless().arg(file.path()));
     term.expect("1–8 / 8");
     term.pty.write_all(b"\x1b[<64;1;1M").unwrap();
-    term.expect("1–5 / 8");
+    term.expect("1–7 / 8");
     assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
     term.pty.write_all(b"\x1b[<65;1;1M\x1b[<65;1;1M").unwrap();
-    term.expect("4–8 / 8");
+    term.expect("2–8 / 8");
     assert_eq!(term.parser.screen().cell(7, 0).unwrap().contents(), "~");
     term.quit();
 }

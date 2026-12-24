@@ -70,7 +70,7 @@ and omit soft wraps, column dividers, colors, and `~` markers.
 Flowless uses `pbcopy` on macOS, `clip.exe` on Windows, `wl-copy` on
 Wayland, and `xclip` on X11. The status bar shows whether the copy succeeded.
 
-Each wheel step scrolls three display rows. You can scroll past either
+Each wheel step scrolls one display row. You can scroll past either
 end without enabling any options. Scrolling pauses follow mode.
 
 ## Position code near the start or end

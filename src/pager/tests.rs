@@ -563,7 +563,7 @@ mod mouse {
         assert!(pager.menu.is_some());
         send(&mut pager, ScrollUp, (0, 0));
         assert!(pager.menu.is_none());
-        send(&mut pager, Down(Right), (11, 0));
+        send(&mut pager, Down(Right), (0, 1));
         assert!(pager.menu.is_some());
         pager.update(update(0, "replacement"));
         assert!(pager.menu.is_none());
@@ -651,10 +651,10 @@ mod mouse {
     fn wheel_during_drag_keeps_the_anchor_even_when_it_scrolls_offscreen() {
         let mut pager = numbered();
         pager.layout(Rect::new(0, 0, 32, 4));
-        send(&mut pager, ScrollUp, (0, 0));
-        send(&mut pager, Down(Left), (11, 1));
-        send(&mut pager, ScrollDown, (11, 1));
-        send(&mut pager, ScrollDown, (11, 1));
+        send(&mut pager, Down(Left), (0, 1));
+        for _ in 0..3 {
+            send(&mut pager, ScrollDown, (11, 1));
+        }
         assert_eq!(release_and_copy(&mut pager, (11, 1)), "2\n3\n4\n5\n6\n7\n8");
         send(&mut pager, ScrollUp, (0, 0));
         assert!(pager.selection.unwrap().highlights(1));
@@ -703,15 +703,12 @@ mod mouse {
     fn wheel_reaches_both_edges_and_scrolls_help_independently() {
         let mut pager = numbered();
         pager.layout(Rect::new(0, 0, 32, 4));
-        for (kind, top) in [
-            (ScrollUp, -3),
-            (ScrollUp, -6),
-            (ScrollUp, -8),
-            (ScrollDown, -5),
-        ] {
-            send(&mut pager, kind, (0, 0));
+        for top in (-8..=-1).rev().chain([-8]) {
+            send(&mut pager, ScrollUp, (0, 0));
             assert_eq!(pager.top, top);
         }
+        send(&mut pager, ScrollDown, (0, 0));
+        assert_eq!(pager.top, -7);
         for pos in [(0, 0), (10, 2), (11, 3), (32, 1)] {
             send(&mut pager, Down(Left), pos);
             send(&mut pager, Up(Left), (22, 2));
@@ -720,7 +717,7 @@ mod mouse {
         send(&mut pager, Down(Left), (22, 0));
         send(&mut pager, Up(Left), (22, 0));
         press(&mut pager, 'F');
-        for top in [94, 97, 99] {
+        for top in (92..=99).chain([99]) {
             send(&mut pager, ScrollDown, (0, 0));
             assert_eq!(pager.top, top);
             assert!(!pager.following);
@@ -728,7 +725,7 @@ mod mouse {
         press(&mut pager, '?');
         send(&mut pager, ScrollDown, (0, 0));
         send(&mut pager, Down(Left), (0, 0));
-        assert_eq!(pager.help, Some(3));
+        assert_eq!(pager.help, Some(1));
         assert_eq!(pager.top, 99);
         assert!(pager.selection.is_none());
     }
