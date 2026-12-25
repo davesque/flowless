@@ -766,45 +766,62 @@ fn explicit_table_format_clips_piped_input() {
 }
 
 #[test]
-fn unwrapping_at_eof_fills_auto_panes_and_keeps_the_last_byte_reachable() {
+fn one_long_json_line_pans_only_in_unwrapped_mode() {
     let mut file = NamedTempFile::with_suffix(".json").unwrap();
-    // One physical line. The last block uses fewer cells than earlier ones.
-    let block = 8192;
-    write!(file, "[\"{}", "x".repeat(block - 2)).unwrap();
-    for i in 1..79 {
-        write!(file, "part{i:02}{}", "x".repeat(block - 6)).unwrap();
-    }
     write!(
         file,
-        "part79{}END-FLOWLESS\"]",
-        "界".repeat((block - 20) / 3)
+        r#"{{"name":"START-FLOWLESS{}END-FLOWLESS"}}"#,
+        "a".repeat(400_000)
     )
     .unwrap();
     let len = file.as_file().metadata().unwrap().len();
-    assert_eq!(len, 80 * block as u64);
-    let mut term = Terminal::sized(flowless().arg(file.path()), ROWS, 240);
-    term.expect("bytes 1–");
-    term.key(b'G');
-    term.expect("END-FLOWLESS");
+    let mut term = Terminal::sized(flowless().arg("-S").arg(file.path()), ROWS, 240);
+    let first = format!("bytes 1–240 / {len}   1 pane");
+    let last = format!("bytes {}–{len} / {len}   1 pane", len - 239);
+    term.expect(&first);
+    term.pty.write_all(b"Gbfj$").unwrap();
+    term.expect(&last);
+    assert!(
+        term.parser
+            .screen()
+            .contents()
+            .contains(r#"END-FLOWLESS"}"#)
+    );
+    assert!(
+        term.parser
+            .screen()
+            .cell(1, 0)
+            .unwrap()
+            .contents()
+            .trim()
+            .is_empty()
+    );
+    term.key(b'0');
+    term.expect(&first);
+    assert!(term.parser.screen().contents().contains("START-FLOWLESS"));
     term.key(b'S');
-    for top in [64, 48, 32, 16] {
-        if top != 64 {
-            term.key(b'b');
-        }
-        let start = top * block + 1;
-        let end = (top + 16) * block;
-        term.expect(&format!("bytes {start}–{end} / {len}   2 panes"));
-        for i in 0..16u16 {
-            let x = i / 8 * 120;
-            let label: String = (x..x + 6)
-                .map(|col| term.parser.screen().cell(i % 8, col).unwrap().contents())
-                .collect();
-            assert_eq!(label, format!("part{:02}", top + i as usize));
-        }
+    let screen = 119 * 16;
+    term.expect(&format!("bytes 1–{screen} / {len}   2 panes"));
+    term.pty.write_all(b"$\x1b[C0\x1b[DG").unwrap();
+    term.expect(&format!(
+        "bytes {}–{len} / {len}   2 panes",
+        len - screen + 1
+    ));
+    assert!(
+        term.parser
+            .screen()
+            .contents()
+            .contains(r#"END-FLOWLESS"}"#)
+    );
+    for i in 1..=20 {
+        let end = len - i * screen;
+        term.key(b'b');
+        term.expect(&format!(
+            "bytes {}–{end} / {len}   2 panes",
+            end - screen + 1
+        ));
     }
-    term.key(b'G');
-    term.expect(&format!("–{len} / {len}   2 panes"));
-    term.key(b'$');
-    term.expect("END-FLOWLESS\"]");
+    term.key(b'S');
+    term.expect(&first);
     term.quit();
 }

@@ -52,6 +52,22 @@ impl Selection {
         }
     }
 
+    pub(super) fn slide(&mut self, line: usize, delta: isize, width: usize) -> bool {
+        for point in [&mut self.anchor, &mut self.head] {
+            if point.line == line {
+                let Some(start) = point.start.checked_add_signed(delta) else {
+                    return false;
+                };
+                point.start = start;
+                point.end = point.end.saturating_add_signed(delta);
+                if point.end > width {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn last_line(self) -> usize {
         self.anchor.max(self.head).line
     }

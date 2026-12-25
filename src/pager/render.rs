@@ -122,7 +122,16 @@ impl Pager {
             } else {
                 Span::default()
             },
-            if self.chop {
+            if self.chop
+                && self.visible().any(|row| {
+                    matches!(
+                        self.document.lines[row.source].source,
+                        crate::document::SourceMap::Long(_)
+                    )
+                })
+            {
+                "S wrap   ".cyan()
+            } else if self.chop {
                 format!("x+{}   S wrap   ", self.left).cyan()
             } else {
                 Span::default()

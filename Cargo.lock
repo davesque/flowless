@@ -519,6 +519,7 @@ dependencies = [
  "crossbeam-channel",
  "crossterm",
  "csv",
+ "memchr",
  "pretty_yaml",
  "proptest",
  "pty-process",

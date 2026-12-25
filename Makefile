@@ -33,6 +33,10 @@ demo:
 test-diff:
 	cargo test --locked patch
 
+.PHONY: compare-scratch
+compare-scratch:
+	cargo test --locked --bin flowless compare_scratch -- --ignored --nocapture
+
 .PHONY: bench
 bench:
 	cargo test --locked --release --bin flowless benchmark_stream -- --ignored --nocapture

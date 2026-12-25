@@ -1,23 +1,18 @@
 //! Bounded, two-ended cache for seekable files. Pages carry file positions,
 //! not absolute line numbers, so a jump to EOF doesn't need a full scan.
-use std::{
-    collections::VecDeque,
-    fs::File,
-    io::{
-        self,
-        Read,
-        Seek,
-        SeekFrom,
-        Write,
-    },
-};
-
+mod json;
+use super::storage::Storage;
 use crate::{
     highlight::Patch,
     pretty::{
         Context,
         Paging,
     },
+};
+pub use json::StringPage;
+use std::{
+    collections::VecDeque,
+    io,
 };
 
 pub const LIMIT: u64 = 256 * 1024;
@@ -35,12 +30,11 @@ pub struct Page {
     pub end: Edge,
     pub lines: usize,
     pub formatted: bool,
-    pub ends_line: bool,
     pub patch: Option<Box<Patch>>,
 }
 
 pub struct PageCache {
-    file: File,
+    pub(super) file: Box<dyn Storage>,
     pub len: u64,
     pub kind: Paging,
     pub pretty: bool,
@@ -48,10 +42,10 @@ pub struct PageCache {
 }
 
 impl PageCache {
-    pub fn new(file: File, kind: Paging) -> io::Result<Self> {
+    pub fn new(file: impl Storage, kind: Paging) -> io::Result<Self> {
         Ok(Self {
-            len: file.metadata()?.len(),
-            file,
+            len: file.len()?,
+            file: Box::new(file),
             kind,
             pretty: false,
             pages: VecDeque::new(),
@@ -66,6 +60,16 @@ impl PageCache {
         self.pages.clear();
     }
 
+    pub fn extend_line(&mut self, back: bool, offset: u64) {
+        debug_assert_eq!(self.pages.len(), 1);
+        let page = self.pages.front_mut().unwrap();
+        if back {
+            page.start.offset = offset;
+        } else {
+            page.end.offset = offset;
+        }
+    }
+
     pub fn push(&mut self, page: Page, back: bool) {
         if back {
             self.pages.push_front(page);
@@ -75,13 +79,12 @@ impl PageCache {
     }
 
     pub fn refresh_len(&mut self) -> io::Result<u64> {
-        let len = self.file.metadata()?.len();
+        let len = self.file.len()?;
         Ok(std::mem::replace(&mut self.len, len))
     }
 
     pub fn append(&mut self, bytes: &[u8], following: bool) -> io::Result<Option<Page>> {
-        self.file.seek(SeekFrom::End(0))?;
-        self.file.write_all(bytes)?;
+        self.file.append(bytes)?;
         if following {
             return Ok(None);
         }
@@ -104,8 +107,13 @@ impl PageCache {
     }
 
     #[cfg(test)]
-    pub fn file(&mut self) -> &mut File {
-        &mut self.file
+    pub fn replace(&mut self, bytes: &[u8]) {
+        let mut file = tempfile::tempfile().unwrap();
+        file.append(bytes).unwrap();
+        self.file = Box::new(file);
+    }
+    pub fn storage(&mut self) -> &mut dyn Storage {
+        &mut *self.file
     }
     // Prefer a record boundary. Oversized lines are divided at UTF-8
     // boundaries so a single multi-gigabyte line cannot exhaust memory.
@@ -114,6 +122,25 @@ impl PageCache {
     }
 
     pub fn read_to(&mut self, edge: Edge, back: bool, limit: u64) -> io::Result<(Edge, Vec<u8>)> {
+        self.read_sized(
+            edge,
+            back,
+            limit,
+            if self.kind == Paging::Json {
+                BLOCK
+            } else {
+                MAX_LINE
+            },
+        )
+    }
+
+    pub fn read_sized(
+        &mut self,
+        edge: Edge,
+        back: bool,
+        limit: u64,
+        maximum: usize,
+    ) -> io::Result<(Edge, Vec<u8>)> {
         let available = edge.offset.abs_diff(limit);
         let json = self.kind == Paging::Json;
         let mut size = BLOCK;
@@ -124,9 +151,7 @@ impl PageCache {
             } else {
                 edge.offset
             };
-            let mut data = vec![0; count as usize];
-            self.file.seek(SeekFrom::Start(start))?;
-            self.file.read_exact(&mut data)?;
+            let mut data = self.file.read(start..start + count)?;
             let boundary = count == available;
             if !boundary {
                 if back {
@@ -167,18 +192,21 @@ impl PageCache {
                 (Context::default(), None)
             };
             if !boundary {
-                let split = if self.kind == Paging::Table || json && self.pretty {
+                let split = if self.pretty && (self.kind == Paging::Table || json) {
                     cut.map(|(i, state)| {
                         context = state;
                         i
                     })
                 } else if back {
-                    data[..data.len() - 1]
-                        .iter()
-                        .position(|&b| b == b'\n')
-                        .map(|i| i + 1)
+                    let body = data
+                        .strip_suffix(b"\r\n")
+                        .or_else(|| data.strip_suffix(b"\n"))
+                        .or_else(|| data.strip_suffix(b"\r"))
+                        .unwrap_or(&data);
+                    memchr::memchr2(b'\r', b'\n', body)
+                        .map(|i| i + 1 + usize::from(body[i..].starts_with(b"\r\n")))
                 } else {
-                    data.iter().rposition(|&b| b == b'\n').map(|i| i + 1)
+                    memchr::memrchr2(b'\r', b'\n', &data).map(|i| i + 1)
                 };
                 if let Some(i) = split {
                     if back {
@@ -189,7 +217,7 @@ impl PageCache {
                     if json && !self.pretty {
                         context = edge.context.scan(&data, back).0;
                     }
-                } else if size < MAX_LINE && !json {
+                } else if size < maximum {
                     size *= 2;
                     continue;
                 }
@@ -217,9 +245,7 @@ impl PageCache {
         // A backward jump has no checkpoint. Recover nearby headers without
         // scanning to the beginning of an arbitrarily large patch.
         let n = offset.min(MAX_LINE as u64);
-        self.file.seek(SeekFrom::Start(offset - n))?;
-        let mut prefix = vec![0; n as usize];
-        self.file.read_exact(&mut prefix)?;
+        let prefix = self.file.read(offset - n..offset)?;
         let prefix = anstream::adapter::strip_bytes(&prefix).into_vec();
         Ok(Box::new(Patch::resume(
             &String::from_utf8_lossy(&prefix),
@@ -241,7 +267,6 @@ mod tests {
                     end: Edge::default(),
                     lines,
                     formatted: false,
-                    ends_line: true,
                     patch: None,
                 },
                 false,

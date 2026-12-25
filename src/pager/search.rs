@@ -3,7 +3,11 @@ use super::{
     Pager,
     window::Window,
 };
-use crate::document::Lines;
+use crate::document::{
+    DocumentLine,
+    Lines,
+    SourceMap,
+};
 use regex::Regex;
 use std::{
     io,
@@ -78,7 +82,7 @@ impl Search {
     }
 }
 
-fn advance(mut column: usize, text: &str) -> usize {
+pub(super) fn advance(mut column: usize, text: &str) -> usize {
     for part in text.split_inclusive('\t') {
         if let Some(s) = part.strip_suffix('\t') {
             column += s.width();
@@ -91,7 +95,8 @@ fn advance(mut column: usize, text: &str) -> usize {
 }
 
 pub(super) struct Scan<'a> {
-    regex: &'a Regex,
+    pub regex: &'a Regex,
+    replacement: Option<DocumentLine>,
     pub backward: bool,
     check: &'a mut dyn FnMut() -> io::Result<bool>,
     last: Option<Instant>,
@@ -113,6 +118,7 @@ impl Scan<'_> {
     // Half-open ranges allow the wrap pass to include the previous match.
     pub fn find(
         &mut self,
+        mut window: Option<&mut Window>,
         lines: &Lines,
         range: Range<usize>,
         bytes: Range<usize>,
@@ -126,6 +132,24 @@ impl Scan<'_> {
             } else {
                 range.start + n
             };
+            if let SourceMap::Long(long) = &lines.lines[line].source
+                && let Some(window) = window.as_deref_mut()
+            {
+                let start = if line == range.start { bytes.start } else { 0 };
+                let end = if line + 1 == range.end {
+                    bytes.end
+                } else {
+                    usize::MAX
+                };
+                if let Some((replacement, byte)) = window.search_long(self, long, start..end)? {
+                    self.replacement = Some(replacement);
+                    return Ok(Some(Hit { line, byte }));
+                }
+                if self.canceled {
+                    return Ok(None);
+                }
+                continue;
+            }
             let text = lines.lines[line].to_string();
             let mut found = None;
             for m in self.regex.find_iter(&text) {
@@ -190,7 +214,7 @@ impl Pager {
 
     pub fn run_search(
         &mut self,
-        window: Option<&mut Window>,
+        mut window: Option<&mut Window>,
         mut check: impl FnMut() -> io::Result<bool>,
     ) -> io::Result<()> {
         let Some(backward) = self.search.requested.take() else {
@@ -199,12 +223,18 @@ impl Pager {
         let regex = self.search.regex.as_ref().unwrap().clone();
         let mut scan = Scan {
             regex: &regex,
+            replacement: None,
             backward,
             check: &mut check,
             last: None,
             canceled: false,
         };
         let paged = window.is_some();
+        if let Some(window) = window.as_deref_mut()
+            && !scan.stop()?
+        {
+            window.extend_line(self, true)?;
+        }
         let len = self.document.lines.len();
         let mut wrapped = false;
         let mut result = None;
@@ -234,6 +264,13 @@ impl Pager {
                 },
                 |h| h.byte + usize::from(!backward),
             );
+            let byte = if let SourceMap::Long(long) = &self.document.lines[line].source {
+                // Search boundaries for a long line are absolute file offsets.
+                let local = byte.min(self.document.lines[line].to_string().len());
+                long.part.start as usize + local + usize::from(byte == usize::MAX)
+            } else {
+                byte
+            };
             let before = (0..line + 1, 0..byte);
             let after = (line..len, byte..usize::MAX);
             let (initial, remaining) = if backward {
@@ -241,16 +278,16 @@ impl Pager {
             } else {
                 (after, before)
             };
-            result = scan.find(&self.document, initial.0, initial.1)?;
+            result = scan.find(window.as_deref_mut(), &self.document, initial.0, initial.1)?;
             if result.is_none()
                 && !scan.canceled
-                && let Some(window) = window
+                && let Some(window) = window.as_deref_mut()
             {
                 result = window.search_pages(self, &mut scan, &mut wrapped)?;
             }
             if result.is_none() && !scan.canceled {
                 wrapped = true;
-                result = scan.find(&self.document, remaining.0, remaining.1)?;
+                result = scan.find(window, &self.document, remaining.0, remaining.1)?;
             }
         }
         if scan.canceled {
@@ -262,6 +299,14 @@ impl Pager {
         self.notice = match result {
             None => Some("Pattern not found".into()),
             Some(hit) => {
+                if let Some(replacement) = scan.replacement {
+                    if self.document.lines[hit.line].source != replacement.source {
+                        self.selection = None;
+                        self.menu = None;
+                    }
+                    self.document.lines[hit.line] = replacement;
+                    self.reflow(hit.line);
+                }
                 self.reveal(hit);
                 if !paged {
                     self.top = self.top.min(self.end());

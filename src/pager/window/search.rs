@@ -1,0 +1,134 @@
+//! Keep the visible window intact until a matching page or line slice is ready.
+use super::*;
+
+impl Window {
+    // Scan outside the cache in two disjoint intervals. Keep the live viewport
+    // and its table widths intact until a page actually contains a match.
+    pub(in crate::pager) fn search_pages(
+        &mut self,
+        pager: &mut Pager,
+        scan: &mut super::super::search::Scan<'_>,
+        wrapped: &mut bool,
+    ) -> io::Result<Option<super::super::search::Hit>> {
+        let Some(first) = self.cache.pages().front().map(|p| p.start) else {
+            return Ok(None);
+        };
+        let last = self.cache.pages().back().unwrap().end;
+        let back = scan.backward;
+        let bof = Edge::default();
+        let eof = Edge {
+            offset: self.cache.len,
+            ..Default::default()
+        };
+        let intervals = if back {
+            [(first, bof), (eof, last)]
+        } else {
+            [(last, eof), (bof, first)]
+        };
+        let mut layout = self.table.clone();
+        for (i, (mut edge, limit)) in intervals.into_iter().enumerate() {
+            *wrapped = i == 1;
+            while edge.offset != limit.offset {
+                if scan.stop()? {
+                    return Ok(None);
+                }
+                let (page, text) =
+                    self.read_page(edge, back, limit.offset, !pager.chop, &mut layout)?;
+                let other = if back { page.start } else { page.end };
+                if let Some(hit) = scan.find(Some(self), &text, 0..page.lines, 0..usize::MAX)? {
+                    self.cache.clear();
+                    self.cache.push(page, false);
+                    self.table = layout;
+                    pager.update(DocumentUpdate { from_line: 0, text });
+                    if self.cache.pretty && self.cache.kind == Paging::Table {
+                        pager.header = self.table.header.clone();
+                    }
+                    return Ok(Some(hit));
+                }
+                edge = other;
+            }
+        }
+        Ok(None)
+    }
+}
+
+// Search ranges overlap so a match spanning a read boundary remains
+// discoverable. Keep the live viewport untouched on a miss or cancellation.
+impl Window {
+    pub(in crate::pager) fn search_long(
+        &mut self,
+        scan: &mut super::super::search::Scan<'_>,
+        line: &LongLine,
+        bounds: std::ops::Range<usize>,
+    ) -> io::Result<Option<(DocumentLine, usize)>> {
+        let lo = (bounds.start as u64).max(line.full.start);
+        let hi = (bounds.end as u64).min(line.full.end + 1);
+        if lo >= hi {
+            return Ok(None);
+        }
+        let mut edge = if scan.backward { hi } else { lo };
+        let mut sample = line.clone();
+        let step = 4 * MAX_LINE as u64;
+        while if scan.backward { edge > lo } else { edge < hi } {
+            if scan.stop()? {
+                return Ok(None);
+            }
+            let start = if scan.backward {
+                edge.saturating_sub(step).max(lo)
+            } else {
+                edge
+            };
+            let end = if scan.backward {
+                edge
+            } else {
+                (start + step).min(hi)
+            };
+            let data = sample.load(
+                self.cache.storage(),
+                start.saturating_sub(8).max(line.full.start)
+                    ..(end + MAX_LINE as u64).min(line.full.end),
+            )?;
+            let text = String::from_utf8_lossy(&data);
+            let mut matching = scan.regex.find_iter(&text).filter(|m| {
+                let byte = sample.part.start + m.start() as u64;
+                (start..end).contains(&byte)
+                    && (m.end() < text.len() || sample.part.end == line.full.end)
+            });
+            let hit = if scan.backward {
+                matching.last()
+            } else {
+                matching.next()
+            };
+            if let Some(hit) = hit {
+                let byte = sample.part.start + hit.start() as u64;
+                let mut result = line.clone();
+                let half = MAX_LINE as u64 / 2;
+                let begin = byte.saturating_sub(half).max(line.full.start);
+                let data = result.load(
+                    self.cache.storage(),
+                    begin..(byte + half.max(hit.len() as u64)).min(line.full.end),
+                )?;
+                result.origin = result.part.start;
+                if self.cache.kind == Paging::Json {
+                    result.quoted = if line.formatted.is_some() {
+                        result.part.start > 0
+                    } else {
+                        pretty::Context::default().scan(&data, false).0.quoted
+                            && result.part.end == line.full.end
+                    };
+                }
+                let content = self.line_content(&data, &result)?;
+                let relative = (byte - result.part.start) as usize;
+                return Ok(Some((
+                    DocumentLine {
+                        content,
+                        source: SourceMap::Long(Box::new(result)),
+                    },
+                    relative,
+                )));
+            }
+            edge = if scan.backward { start } else { end };
+        }
+        Ok(None)
+    }
+}

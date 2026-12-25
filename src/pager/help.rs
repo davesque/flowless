@@ -33,8 +33,8 @@ const BROWSE: &[Section] = &[
         bindings: &[
             ("P", "Toggle pretty-printing"),
             ("S", "Toggle wrapping and reset pan"),
-            ("← / →", "Pan one field or half a pane"),
-            ("0 / $", "Start / end of visible lines"),
+            ("← / →", "Pan left / right if unwrapped"),
+            ("0 / $", "Line start / end if unwrapped"),
             ("h / l", "Previous / next pane"),
         ],
     },

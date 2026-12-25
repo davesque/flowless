@@ -34,15 +34,11 @@ impl Sizing {
         Self::Auto { target }
     }
 
-    fn count(&self, width: u16, height: u16, lines: usize) -> u16 {
+    fn fit(&self, width: u16) -> u16 {
         let available = width.saturating_add(1);
         match *self {
             Self::Fixed(count) => count.min(available / 3).max(1),
-            Self::Auto { target } => {
-                let fit = available / (target + 1);
-                let needed = lines.div_ceil(usize::from(height));
-                usize::from(fit).min(needed).max(1) as u16
-            }
+            Self::Auto { target } => (available / (target + 1)).max(1),
         }
     }
 }
@@ -50,6 +46,7 @@ impl Sizing {
 pub(super) struct Row {
     pub(super) source: usize,
     pub(super) offset: usize,
+    pub(super) byte: usize,
     pub(super) line: Line<'static>,
 }
 
@@ -99,8 +96,29 @@ impl Pager {
     }
 
     pub(super) fn pane_count(&self, width: u16) -> u16 {
-        self.sizing
-            .count(width, self.height, self.document.lines.len())
+        let fit = self.sizing.fit(width);
+        let height = usize::from(self.height);
+        let lines = &self.document.lines;
+        if fit == 1
+            || matches!(self.sizing, Sizing::Fixed(_))
+            || lines.len() > usize::from(fit - 1) * height
+        {
+            return fit;
+        }
+        if self.chop {
+            return lines.len().div_ceil(height).max(1) as u16;
+        }
+
+        // A single wrapped line can fill every pane.
+        let cells = usize::from((width.saturating_sub(fit - 1) / fit).max(1));
+        let mut rows = 0;
+        for line in lines {
+            rows += line_width(line).max(1).div_ceil(cells);
+            if rows > usize::from(fit - 1) * height {
+                return fit;
+            }
+        }
+        rows.div_ceil(height).max(1) as u16
     }
 
     pub(super) fn layout(&mut self, area: Rect) {
@@ -199,7 +217,7 @@ pub(super) fn line_width(line: &Line<'_>) -> usize {
     }
 }
 
-fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'static>, width: usize) {
+fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine, width: usize) {
     // Unwrapped printable lines already have the spans needed for panning.
     if width == usize::MAX
         && !line
@@ -210,12 +228,37 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'static>, width: usize) 
         rows.push(Row {
             source,
             offset: 0,
-            line: line.clone(),
+            byte: 0,
+            line: line.content.clone(),
         });
         return;
     }
 
+    // On a backward seek the first byte in memory need not be a row
+    // boundary. Work back from the known boundary so wide glyphs cannot
+    // move the following screen when earlier bytes arrive.
+    let mut breaks = Vec::new();
+    if width != usize::MAX
+        && let crate::document::SourceMap::Long(info) = &line.source
+        && info.origin > info.part.start
+    {
+        let pivot = (info.origin.min(info.part.end) - info.part.start) as usize;
+        let text = line.to_string();
+        if let Some(prefix) = text.get(..pivot) {
+            let mut cells = 0;
+            breaks.push(pivot);
+            for (i, g) in prefix.grapheme_indices(true).rev() {
+                if cells + g.width() > width {
+                    breaks.push(i + g.len());
+                    cells = 0;
+                }
+                cells += g.width();
+            }
+        }
+    }
     let mut offset = 0;
+    let mut byte = 0;
+    let mut consumed = 0;
     let mut output = Line::default();
     for glyph in glyphs(line) {
         let tab = glyph.symbol == "\t";
@@ -223,23 +266,31 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'static>, width: usize) 
         let symbol = if tab { " " } else { glyph.symbol };
         for i in 0..count {
             let start = glyph.cells.start + i;
-            if start > offset && start - offset + symbol.width() > width {
+            let boundary = i == 0 && breaks.last() == Some(&consumed);
+            if boundary {
+                breaks.pop();
+            }
+            if start > offset && (boundary || start - offset + symbol.width() > width) {
                 rows.push(Row {
                     source,
                     offset,
+                    byte,
                     line: std::mem::take(&mut output),
                 });
                 offset = start;
+                byte = consumed;
             }
             match output.spans.last_mut() {
                 Some(last) if last.style == glyph.style => last.content.to_mut().push_str(symbol),
                 _ => output.push_span(Span::styled(symbol.to_owned(), glyph.style)),
             }
         }
+        consumed += glyph.symbol.len();
     }
     rows.push(Row {
         source,
         offset,
+        byte,
         line: output,
     });
 }

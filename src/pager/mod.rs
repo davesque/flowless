@@ -56,8 +56,8 @@ pub struct Pager {
     menu: Option<Rect>,
     notice: Option<String>,
     jump: Option<bool>,
+    horizontal_edge: Option<bool>,
     location: Option<String>,
-    tail_fragment: bool,
     pub format: crate::pretty::Format,
 }
 
@@ -92,8 +92,8 @@ impl Pager {
             menu: None,
             notice: None,
             jump: None,
+            horizontal_edge: None,
             location: None,
-            tail_fragment: false,
             format: Default::default(),
         }
     }
@@ -203,6 +203,7 @@ impl Pager {
     pub fn set_chop(&mut self, chop: bool) {
         if self.chop != chop {
             self.chop = chop;
+            self.horizontal_edge = Some(false);
             self.left = 0;
             self.pan_column = 0;
             self.pan_inset = 0;
@@ -233,45 +234,21 @@ impl Pager {
 
     fn pan_to_end(&mut self) {
         let width = usize::from(self.width);
-        // A split line ends in its last fragment, even if earlier fragments
-        // occupy more terminal cells. Keep the closing bytes reachable.
-        if self.tail_fragment && self.chop {
-            let last = self.visible().last().map_or(0, |row| row.line.width());
-            self.pan_to(last.saturating_sub(width));
-            return;
-        }
-        // Wrapped continuations share one logical line. Measure each only once.
-        let mut previous = None;
-        let mut widest = if self.pinned_at(self.top) > 0 {
-            self.header.as_deref().map_or(0, layout::line_width)
-        } else {
-            0
-        };
-        for row in self.visible() {
-            if previous != Some(row.source) {
-                widest = widest.max(layout::line_width(&self.document.lines[row.source]));
-                previous = Some(row.source);
-            }
-        }
-        if widest > width {
-            self.set_chop(true);
-        }
+        let header = self
+            .header
+            .as_deref()
+            .filter(|_| self.pinned_at(self.top) > 0);
+        let widest = self
+            .visible()
+            .map(|row| row.line.width())
+            .chain(header.map(layout::line_width))
+            .max()
+            .unwrap_or_default();
         self.pan_to(widest.saturating_sub(width));
     }
 
     fn pan(&mut self, right: bool) {
         let width = usize::from(self.width);
-        if !self.chop {
-            if !right
-                || !self
-                    .visible()
-                    .any(|row| layout::line_width(&self.document.lines[row.source]) > width)
-            {
-                return;
-            }
-            self.set_chop(true);
-        }
-
         if let Some(starts) = self.column_starts() {
             let column = if right {
                 if self.pan_column + 1 >= starts.len() {
@@ -347,10 +324,16 @@ impl Pager {
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
             KeyCode::Char('P') => self.set_pretty(!self.pretty),
             KeyCode::Char('S') => self.set_chop(!self.chop),
-            KeyCode::Char('0') => self.pan_to(0),
-            KeyCode::Char('$') => self.pan_to_end(),
-            KeyCode::Right => self.pan(true),
-            KeyCode::Left => self.pan(false),
+            KeyCode::Char('0') if self.chop => {
+                self.horizontal_edge = Some(false);
+                self.pan_to(0);
+            }
+            KeyCode::Char('$') if self.chop => {
+                self.horizontal_edge = Some(true);
+                self.pan_to_end();
+            }
+            KeyCode::Right if self.chop => self.pan(true),
+            KeyCode::Left if self.chop => self.pan(false),
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => return false,
             KeyCode::Char('c') if ctrl => return false,
             KeyCode::Char('j' | 'J') | KeyCode::Down | KeyCode::Enter => self.top += 1,

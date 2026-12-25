@@ -50,8 +50,8 @@ The setting lasts until you quit.
 | `J` / `K` | Forward / back one row, even past the file edges |
 | `E` / `Y` | Forward / back five rows, even past the file edges |
 | `h` / `l` | Back / forward one pane |
-| Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a pane in other views |
-| `0` / `$` | Pan all panes to the start or the end of the widest visible line |
+| Left / Right | With wrapping off, pan one field in a table or half a pane in other views |
+| `0` / `$` | With wrapping off, pan to the start or end of the widest visible line |
 | `S` | Toggle line wrapping and reset horizontal position |
 | `/` / `?` | Search forward / backward |
 | `n` / `N` | Repeat the search in the same / opposite direction |
@@ -79,8 +79,8 @@ press `n` or `N` to resume.
 
 Search covers the current view of the document, including pages outside the
 viewport. In pretty mode, patterns match the formatted text. A match can span
-wrapped rows within a line. It cannot cross a line break or a page split inside
-an oversized line.
+wrapped rows within a line. Matches that span more than 64 KiB on a very
+long line can be missed. Patterns cannot cross a line break.
 
 | Prompt keys | Action |
 | --- | --- |
@@ -144,9 +144,11 @@ in memory until you quit.
 
 ## Long lines
 
-Press Right to inspect a long line without wrapping. All panes share
-the same horizontal position. Press `S` to return to wrapped text.
-Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
+Long lines wrap by default. Press `S` to turn wrapping off, or start with
+`flowless -S` or `flowless --chop-long-lines`. Each line now occupies one
+row. Press Left or Right to pan, `0` for the start, or `$` for the end.
+Press `S` again to wrap the text. The pan keys have no effect while wrapping
+is on.
 
 ## Pretty-print files and pipes
 
@@ -209,17 +211,24 @@ flowless -F -p events.jsonl
 Flowless pages through large files in a moving window. The threshold is
 256 KiB for most files. TOML, YAML, and XML use a whole-document formatter
 up to 2 MiB. Larger files in those formats open in their original layout.
-The status bar shows the byte range of the blocks on screen and the
-total input size. Automatic pane widths use a local sample.
+The status bar shows a byte range and the total input size. On a single
+oversized line of raw JSON, the range follows the visible text. For other
+views it can include nearby text. Automatic pane widths use a local sample.
 A selection clears when one of its endpoints leaves the cache.
 
-For a single long line of raw JSON, press `S` to turn off wrapping.
-Each row shows the start of a block. Press `G` then `$` to see the final
-bytes, or `0` to return to the left edge.
+For a JSON document stored on one line, try these three views.
+
+- With wrapping on, press `G` to see the closing brace or bracket. Press
+  `b` to read the preceding screen.
+- With wrapping off, the file occupies one row. Both `g` and `G` stay on
+  that row. Press `$` to see the last character and `0` to return to the
+  first. Opening this view can take longer while Flowless finds line endings.
+- Press `P` to pretty-print. Each formatted line wraps or clips according
+  to the current setting.
 
 Large JSON documents starting with `{` or `[` are formatted as you browse.
 Flowless assumes the document is well formed, so malformed input can show
-incorrect indentation. Very long lines can break across blocks. JSON Lines
+incorrect indentation. JSON Lines
 records larger than 64 KiB may appear as unformatted fragments. Multiline
 syntax colors can restart at block boundaries.
 
@@ -293,6 +302,10 @@ On macOS and Linux, `make test` includes interactive tests in isolated
 pseudo-terminals. Run just those tests with `make test-terminal`. They
 need access to a controlling terminal (`/dev/tty`) for piped input.
 
+The large JSON tests generate byte ranges on demand. They require no
+fixture file. If you have the original demo at `scratch/pathological.json`,
+run `make compare-scratch` to check every byte against the generated data.
+
 ### Coverage
 
 Run `make coverage` to see line coverage by file and open
@@ -311,9 +324,9 @@ It measures decoding and document updates, excluding layout and terminal
 drawing.
 
 On macOS and Linux, run `make bench-display` to measure first-screen
-latency, row scrolling, paging, resizing, live pipe updates, and backward
-paging through unwrapped JSON. The report
-shows the median, 95th percentile, and slowest sample in milliseconds.
+latency, row scrolling, paging, resizing, live pipe updates, backward
+paging through wrapped JSON, and panning to either end of a single line.
+The report shows the median, 95th percentile, and slowest sample in milliseconds.
 Timings end when the pseudo-terminal receives the frame. They exclude
 painting by your terminal emulator.
 

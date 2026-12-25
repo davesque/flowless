@@ -174,13 +174,13 @@ fn display_latency() {
 
 #[test]
 #[ignore = "run with make bench-display"]
-fn backward_unwrapped_json() {
+fn wrapped_paging_and_unwrapped_panning() {
     let mut file = NamedTempFile::with_suffix(".json").unwrap();
     let item = format!(
         r#"{{"quoted":"漢字 🌎 é \" , {{ [ ] }} : \n\t\r \\","flags":[true,false,null,{{}},[]],"reading":{{"value":-9.12e-43,"id":123456789012345678901234567890}},"text":"{}"}},"#,
         "x".repeat(380)
     );
-    println!("Measuring backward paging through unwrapped JSON, 240 × 60...");
+    println!("Measuring wrapped paging and single-line panning through JSON, 240 × 60...");
     file.write_all(b"[").unwrap();
     let batch = item.repeat(1024);
     for _ in 0..64 {
@@ -190,9 +190,15 @@ fn backward_unwrapped_json() {
     let mut display = Display::start(Some(&file));
     display.frame();
     display.key(b'G');
-    display.key(b'S');
     report(
         "JSON page backward",
         (0..24).map(|_| display.key(b'b')).collect(),
+    );
+    display.key(b'S');
+    report(
+        "JSON pan to edge",
+        (0..24)
+            .map(|i| display.key(if i % 2 == 0 { b'$' } else { b'0' }))
+            .collect(),
     );
 }

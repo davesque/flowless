@@ -1,5 +1,9 @@
 //! Each logical line owns its mapping, even when adjacent pages fall back to plain text.
 pub mod cache;
+pub mod long;
+pub mod storage;
+#[cfg(test)]
+pub mod tests;
 use crate::pretty::TableRow;
 use ratatui::text::{
     Line,
@@ -25,20 +29,21 @@ pub struct DocumentLine {
 pub enum SourceMap {
     #[default]
     Identity,
+    Long(Box<long::LongLine>),
     Table(Box<TableRow>),
 }
 
 impl SourceMap {
     pub fn ending(&self) -> &str {
         match self {
-            Self::Identity => "\n",
+            Self::Identity | Self::Long(_) => "\n",
             Self::Table(row) => row.ending(),
         }
     }
 
     pub fn selected(&self, cells: Range<usize>) -> Option<&str> {
         match self {
-            Self::Identity => None,
+            Self::Identity | Self::Long(_) => None,
             Self::Table(row) => Some(row.selected(cells)),
         }
     }
@@ -52,14 +57,14 @@ impl SourceMap {
 
     pub fn column_starts(&self) -> Option<&[usize]> {
         match self {
-            Self::Identity => None,
+            Self::Identity | Self::Long(_) => None,
             Self::Table(row) => Some(&row.starts),
         }
     }
 
     pub fn header(&self) -> Option<bool> {
         match self {
-            Self::Identity => None,
+            Self::Identity | Self::Long(_) => None,
             Self::Table(row) => Some(row.header),
         }
     }

@@ -92,7 +92,8 @@ fn raw_and_pretty_jump_to_eof_then_follow_truncation() {
     let mut window = fixture(data.as_bytes(), false);
     let mut pager = Pager::new(Text::default(), None);
     page(&mut window, &mut pager);
-    assert!(window.cache.pages().back().unwrap().end.offset < window.cache.len);
+    assert_eq!(pager.document.lines.len(), 1);
+    assert_eq!(pager.document.lines[0].to_string(), data);
     pager.handle(KeyCode::Char('P').into());
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[0].line.to_string(), "[");
@@ -108,11 +109,10 @@ fn raw_and_pretty_jump_to_eof_then_follow_truncation() {
     assert_eq!(pager.rows[0].line.to_string(), "[");
     pager.handle(KeyCode::Char('F').into());
     page(&mut window, &mut pager);
-    window.cache.file().set_len(0).unwrap();
+    window.cache.replace(b"");
     page(&mut window, &mut pager);
     assert!(pager.rows.is_empty());
-    window.cache.file().rewind().unwrap();
-    window.cache.file().write_all(b"[42]").unwrap();
+    window.cache.replace(b"[42]");
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[1].line.to_string(), "  42");
 }
@@ -191,14 +191,16 @@ fn selection_survives_prepend_and_clears_when_evicted() {
 }
 
 #[test]
-fn oversized_lines_in_chop_mode_still_fill_the_screen_from_the_end() {
+fn oversized_lines_in_chop_mode_occupy_one_row_even_at_the_end() {
     let mut window = fixture(&vec![b'x'; MAX_LINE * 6], false);
     let mut pager = Pager::new(Text::default(), Some(1));
     pager.set_chop(true);
     pager.handle(KeyCode::End.into());
     window.sync(&mut pager, Rect::new(0, 0, 30, 5)).unwrap();
-    assert_eq!(pager.visible().count(), 4);
-    assert!(window.cache.pages().len() > 4);
+    assert_eq!(pager.visible().count(), 1);
+    assert_eq!(pager.rows.len(), 1);
+    assert_eq!(window.cache.pages().len(), 1);
+    assert_eq!(pager.location.as_deref(), Some("bytes 1–30 / 393216"));
 }
 
 #[test]
@@ -285,7 +287,7 @@ fn check_cache(window: &Window, pager: &Pager, input: &[u8]) {
     let mut lines = 0;
     for page in window.cache.pages() {
         assert_eq!(page.start, edge);
-        assert!((1..=BLOCK as u64).contains(&(page.end.offset - edge.offset)));
+        assert!(page.end.offset > edge.offset && page.end.offset <= input.len() as u64);
         assert!(page.lines > 0);
         lines += page.lines;
         edge = page.end;
@@ -293,7 +295,13 @@ fn check_cache(window: &Window, pager: &Pager, input: &[u8]) {
     assert_eq!(lines, pager.document.lines.len());
     assert!(pager.visible().next().is_some());
     assert!(window.cache.pages().len() <= 4 + 3 * pager.capacity() as usize);
-    let source = &input[first.offset as usize..edge.offset as usize];
+    let mut source = &input[first.offset as usize..edge.offset as usize];
+    if let SourceMap::Long(long) = &pager.document.lines[0].source {
+        assert_eq!(pager.document.lines.len(), 1);
+        assert_eq!(long.full, 0..input.len() as u64);
+        assert!(long.part.end - long.part.start <= 2 * MAX_LINE as u64);
+        source = &input[long.part.start as usize..long.part.end as usize];
+    }
     let text = pager
         .document
         .lines
@@ -367,7 +375,11 @@ fn damaged_boundaries_make_progress_and_preserve_bytes_in_both_directions() {
 
 #[test]
 fn damaged_context_is_discarded_on_jump_and_file_replacement() {
-    let data = format!(r#"{{"start":1,"broken":"{}"#, "a,{}[".repeat(60000));
+    let data = format!(
+        r#"{{"start":1,"rows":[{}0],"broken":"{}"#,
+        "1,2,3,".repeat(10000),
+        "a,{}[".repeat(60000)
+    );
     let mut window = fixture(data.as_bytes(), false);
     let mut pager = Pager::new(Text::default(), Some(1));
     pager.pretty = true;
@@ -395,13 +407,8 @@ fn damaged_context_is_discarded_on_jump_and_file_replacement() {
             );
         }
     }
-    window.cache.file().set_len(0).unwrap();
-    window.cache.file().rewind().unwrap();
-    window
-        .cache
-        .file()
-        .write_all(br#"{"restored":[42]}"#)
-        .unwrap();
+    window.cache.replace(b"");
+    window.cache.replace(br#"{"restored":[42]}"#);
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[2].line.to_string(), "    42");
 }
@@ -677,9 +684,7 @@ fn tsv_open_at_end_uses_header_widths_and_resets_after_truncation() {
     pager.following = true;
     page(&mut window, &mut pager);
     assert!(pager.visible().all(|r| r.line.to_string() == "      1  a"));
-    window.cache.file().set_len(0).unwrap();
-    window.cache.file().rewind().unwrap();
-    window.cache.file().write_all(b"N\tName\n2\tb\n").unwrap();
+    window.cache.replace(b"N\tName\n2\tb\n");
     page(&mut window, &mut pager);
     assert_eq!(pager.document.lines[1].to_string(), "2  b");
 }
@@ -1010,5 +1015,364 @@ fn raw_csv_paging_retains_colors_and_records_when_moving_backward() {
             Some(ratatui::style::Color::Indexed(6))
         );
         assert!(window.cache.pages().len() <= 4);
+    }
+}
+
+#[test]
+fn virtual_gigabyte_has_one_unwrapped_row_and_continuous_wrapped_pages() {
+    use crate::document::tests::{
+        Pathological,
+        SIZE,
+    };
+    let mut window = Window::new(
+        Pathological::default(),
+        ColorMode::Auto,
+        Format::Json.syntax(),
+        Settings::default(),
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), None);
+    let area = Rect::new(0, 0, 240, 60);
+    pager.set_chop(true);
+    window.sync(&mut pager, area).unwrap();
+    for key in "Gbfgjk".chars() {
+        pager.handle(KeyCode::Char(key).into());
+        window.sync(&mut pager, area).unwrap();
+        assert_eq!((pager.panes, pager.rows.len(), pager.top), (1, 1, 0));
+        assert_eq!(pager.location.as_deref(), Some("bytes 1–240 / 1073741824"));
+    }
+    pager.handle(KeyCode::Char('$').into());
+    window.sync(&mut pager, area).unwrap();
+    let row = pager.visible().next().unwrap();
+    assert!(row.line.to_string().ends_with(r#"END-FLOWLESS"}"#));
+    assert_eq!(pager.visible_bytes(row).unwrap().end, SIZE);
+    pager.handle(KeyCode::Char('0').into());
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.location.as_deref(), Some("bytes 1–240 / 1073741824"));
+    pager.handle(KeyCode::Char('S').into());
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.panes, 2);
+    let mut reference = Pathological::default();
+    for (jump, key) in [('g', 'f'), ('G', 'b')] {
+        pager.handle(KeyCode::Char(jump).into());
+        let mut previous = if jump == 'G' { SIZE } else { 0 };
+        for n in 0..15 {
+            window.sync(&mut pager, area).unwrap();
+            let first = pager
+                .visible_bytes(pager.visible().next().unwrap())
+                .unwrap()
+                .start;
+            let end = pager
+                .visible_bytes(pager.visible().last().unwrap())
+                .unwrap()
+                .end;
+            let actual = pager
+                .visible()
+                .map(|r| r.line.to_string())
+                .collect::<String>();
+            assert!(
+                actual.as_bytes() == reference.read(first..end).unwrap(),
+                "corrupt {key} screen {n}"
+            );
+            if key == 'b' {
+                assert_eq!(end, previous, "backward page {n}");
+                previous = first;
+            } else {
+                assert_eq!(first, previous, "forward page {n}");
+                previous = end;
+            }
+            pager.handle(KeyCode::Char(key).into());
+        }
+    }
+    for key in ['P', 'g', 'G', 'S', 'g', 'G'] {
+        pager.handle(KeyCode::Char(key).into());
+        window.sync(&mut pager, area).unwrap();
+        assert!(pager.formatted);
+        if key == 'G' || key == 'g' {
+            let text = pager
+                .visible()
+                .map(|r| r.line.to_string())
+                .collect::<String>();
+            assert!(text.contains(if key == 'g' {
+                "START-FLOWLESS"
+            } else {
+                "END-FLOWLESS"
+            }));
+        }
+    }
+}
+
+#[test]
+fn search_across_long_line_slices_respects_anchors_and_preserves_misses() {
+    let mut data = vec![b'x'; 12 * MAX_LINE];
+    data[..5].copy_from_slice(b"start");
+    let end = data.len() - 3;
+    data[end..].copy_from_slice(b"end");
+    let targets = [4 * MAX_LINE - 3, 8 * MAX_LINE - 3];
+    for i in targets {
+        data[i..i + 6].copy_from_slice(b"target");
+    }
+
+    for chop in [false, true] {
+        let mut window = fixture(&data, false);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.set_chop(chop);
+        page(&mut window, &mut pager);
+        for (pattern, reverse, expected) in [
+            ("target", false, targets[0]),
+            ("", false, targets[1]),
+            ("", true, targets[0]),
+            ("end$", false, end),
+            ("^start", true, 0),
+        ] {
+            if pattern.is_empty() {
+                pager.repeat_search(reverse);
+            } else {
+                pager.start_search(pattern.into(), reverse);
+            }
+            pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+            page(&mut window, &mut pager);
+            let hit = pager.search.current.unwrap();
+            let SourceMap::Long(line) = &pager.document.lines[hit.line].source else {
+                panic!("expected a file-backed line");
+            };
+            assert_eq!(line.part.start as usize + hit.byte, expected);
+            assert!(
+                pager
+                    .visible()
+                    .any(|r| pager.visible_bytes(r).unwrap().contains(&(expected as u64)))
+            );
+        }
+        let before = pager.location.clone();
+        for (pattern, cancel) in [("^x|x$", false), ("end", true)] {
+            pager.start_search(pattern.into(), false);
+            pager.run_search(Some(&mut window), || Ok(cancel)).unwrap();
+            page(&mut window, &mut pager);
+            assert_eq!(pager.location, before);
+            assert!(pager.search.current.is_none());
+            assert_eq!(
+                pager.notice.as_deref(),
+                Some(if cancel {
+                    "Search canceled"
+                } else {
+                    "Pattern not found"
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn oversized_string_keeps_pretty_indentation_and_punctuation_in_both_directions() {
+    let body = r#"字,\"{[]}\\#"#.repeat(100_000);
+    let input = format!(r#"{{"name":"{body}","enabled":true}}"#);
+    let expected = format!(r#"  "name": "{body}","#);
+    for jump in ['g', 'G'] {
+        let mut window = fixture(input.as_bytes(), false);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.pretty = true;
+        pager.set_chop(true);
+        pager.handle(KeyCode::Char(jump).into());
+        page(&mut window, &mut pager);
+        assert_eq!(pager.rows.len(), 4);
+        assert_eq!(pager.rows[0].line.to_string(), "{");
+        assert_eq!(pager.rows[2].line.to_string(), r#"  "enabled": true"#);
+        assert_eq!(pager.rows[3].line.to_string(), "}");
+        for key in ['$', '0'] {
+            pager.handle(KeyCode::Char(key).into());
+            page(&mut window, &mut pager);
+            let SourceMap::Long(line) = &pager.document.lines[1].source else {
+                panic!()
+            };
+            let range = line.part.start as usize..line.part.end as usize;
+            assert!(range.len() <= MAX_LINE);
+            assert!(pager.rows[1].line.to_string() == expected[range.clone()]);
+            assert_eq!(range.end == expected.len(), key == '$');
+            assert_eq!(range.start == 0, key == '0');
+        }
+    }
+}
+
+#[test]
+fn wrapped_jumps_never_read_the_middle_of_the_virtual_gigabyte() {
+    use crate::document::tests::{
+        MIB,
+        Pathological,
+        SIZE,
+    };
+
+    struct EdgesOnly(Pathological);
+
+    impl Storage for EdgesOnly {
+        fn len(&self) -> io::Result<u64> {
+            Ok(SIZE)
+        }
+        fn read_at(&mut self, pos: u64, buf: &mut [u8]) -> io::Result<()> {
+            assert!(pos + buf.len() as u64 <= 2 * MIB || pos >= SIZE - 2 * MIB);
+            self.0.read_at(pos, buf)
+        }
+        fn append(&mut self, _: &[u8]) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+
+    let mut window = Window::new(
+        EdgesOnly(Pathological::default()),
+        ColorMode::Never,
+        Syntax::Off,
+        Settings::default(),
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), None);
+    for jump in ['g', 'G', 'g'] {
+        pager.handle(KeyCode::Char(jump).into());
+        page(&mut window, &mut pager);
+        let text = pager
+            .visible()
+            .map(|r| r.line.to_string())
+            .collect::<String>();
+        assert!(text.contains(if jump == 'G' {
+            "END-FLOWLESS"
+        } else {
+            "START-FLOWLESS"
+        }));
+    }
+}
+
+#[test]
+fn expanding_a_partial_line_stops_at_real_separators_in_either_direction() {
+    let long = "a".repeat(20 * MAX_LINE);
+    for ending in ["\n", "\r\n", "\r"] {
+        for back in [false, true] {
+            let input = if back {
+                format!("short{ending}{long}")
+            } else {
+                format!("{long}{ending}short")
+            };
+            let mut window = fixture(input.as_bytes(), false);
+            let mut pager = Pager::new(Text::default(), Some(1));
+            if back {
+                pager.handle(KeyCode::End.into());
+            }
+            page(&mut window, &mut pager);
+            assert_eq!(window.pending_line, Some(back));
+            pager.set_chop(true);
+            page(&mut window, &mut pager);
+            assert!(window.pending_line.is_none());
+            assert_eq!(pager.rows.len(), 2, "ending {ending:?}, back {back}");
+            assert_eq!(pager.rows[usize::from(!back)].line.to_string(), "short");
+            let SourceMap::Long(line) = &pager.document.lines[usize::from(back)].source else {
+                panic!()
+            };
+            assert_eq!(line.full.end - line.full.start, long.len() as u64);
+        }
+    }
+}
+
+#[test]
+fn wrapped_selection_follows_bytes_across_a_slide_then_clears_on_eviction() {
+    use crossterm::event::{
+        KeyModifiers,
+        MouseButton,
+        MouseEvent,
+        MouseEventKind,
+    };
+    let data = "0123456789".repeat(40_000);
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    page(&mut window, &mut pager);
+    pager.top = pager.rows.len() as isize - 41;
+    for (column, row, kind) in [
+        (77, 0, MouseEventKind::Down(MouseButton::Left)),
+        (1, 1, MouseEventKind::Up(MouseButton::Left)),
+    ] {
+        pager.mouse(
+            MouseEvent {
+                column,
+                row,
+                kind,
+                modifiers: KeyModifiers::NONE,
+            },
+            |_| panic!(),
+        );
+    }
+    pager.handle(KeyCode::Char('f').into());
+    page(&mut window, &mut pager);
+    let SourceMap::Long(line) = &pager.document.lines[0].source else {
+        panic!()
+    };
+    assert!(line.part.start > 0);
+    let mut copied = String::new();
+    pager.key(KeyCode::Char('c').into(), |s| {
+        copied = s.to_owned();
+        Ok(())
+    });
+    assert_eq!(copied, "78901");
+    for _ in 0..24 {
+        pager.handle(KeyCode::Char('f').into());
+        page(&mut window, &mut pager);
+    }
+    assert!(pager.selection.is_none());
+}
+
+#[test]
+fn arrows_cross_slice_edges_without_jumps_or_losing_the_current_match() {
+    let input = format!(
+        r#"["{}needle{}"]"#,
+        "x".repeat(2 * MAX_LINE),
+        "y".repeat(3 * MAX_LINE)
+    );
+    for pretty in [false, true] {
+        let mut window = fixture(input.as_bytes(), false);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.pretty = pretty;
+        pager.set_chop(true);
+        page(&mut window, &mut pager);
+        pager.start_search("needle".into(), false);
+        pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+        page(&mut window, &mut pager);
+        let position = |pager: &Pager| {
+            let hit = pager.search.current.unwrap();
+            let row = &pager.document.lines[hit.line];
+            let SourceMap::Long(line) = &row.source else {
+                panic!()
+            };
+            assert!(row.to_string()[hit.byte..].starts_with("needle"));
+            (
+                line.part.start as usize + pager.left,
+                line.part.start,
+                line.part.start as usize + hit.byte,
+            )
+        };
+        let (_, start, hit) = position(&pager);
+        pager.left = MAX_LINE - 160;
+        pager.handle(KeyCode::Right.into());
+        page(&mut window, &mut pager);
+        let (right, shifted, after) = position(&pager);
+        assert_eq!(after, hit);
+        assert!(shifted > start);
+        assert_eq!(right, start as usize + MAX_LINE - 120);
+
+        pager.left = 80;
+        pager.handle(KeyCode::Left.into());
+        page(&mut window, &mut pager);
+        let (left, restored, after) = position(&pager);
+        assert_eq!(after, hit);
+        assert_eq!(restored, start);
+        assert_eq!(left, shifted as usize + 40);
+
+        pager.handle(KeyCode::Char('$').into());
+        page(&mut window, &mut pager);
+        assert!(pager.search.current.is_none());
+        let first = pager.visible().next().unwrap().source;
+        pager.handle(KeyCode::Char('S').into());
+        page(&mut window, &mut pager);
+        assert_eq!(pager.left, 0);
+        let row = pager.visible().next().unwrap();
+        assert_eq!((row.source, row.byte), (first, 0));
+        let SourceMap::Long(line) = &pager.document.lines[usize::from(pretty)].source else {
+            panic!()
+        };
+        assert_eq!(line.part.start, line.full.start);
     }
 }

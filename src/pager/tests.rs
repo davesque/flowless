@@ -145,6 +145,7 @@ fn arrows_pan_all_panes_and_keep_styles() {
         .into_text()
         .unwrap();
     let mut pager = Pager::new(text, Some(2));
+    pager.set_chop(true);
     let mut screen = Terminal::new(TestBackend::new(13, 2)).unwrap();
     screen.draw(|f| pager.draw(f)).unwrap();
     pager.handle(KeyCode::Right.into());
@@ -815,6 +816,7 @@ mod mouse {
     fn panned_selection_tracks_source_and_cancels_on_replacement() {
         let mut pager = Pager::new(Text::from("abcdefghij"), Some(1));
         let area = Rect::new(0, 0, 6, 3);
+        pager.set_chop(true);
         pager.layout(area);
         pager.handle(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE));
         pager.layout(area);
@@ -1032,6 +1034,7 @@ fn table_arrows_snap_to_field_edges_and_stop_at_both_ends() {
             data.to_owned()
         };
         let mut pager = Pager::new(Text::default(), Some(1));
+        pager.set_chop(true);
         pager.update(
             Decoder::new(ColorMode::Never)
                 .view(data.as_bytes(), true, Settings { format, indent: 3 })
@@ -1258,12 +1261,23 @@ fn horizontal_edges_share_the_visible_range_across_panes() {
 }
 
 #[test]
-fn end_enters_chop_only_for_long_lines() {
+fn horizontal_keys_only_work_after_explicitly_disabling_wrap() {
     let mut pager = Pager::new(Text::from("abcdefghij\nshort"), Some(1));
-    pager.layout(Rect::new(0, 0, 12, 4));
-    press(&mut pager, '$');
-    assert!(!pager.chop);
     let area = Rect::new(0, 0, 6, 4);
+    pager.layout(area);
+    for code in [
+        KeyCode::Right,
+        KeyCode::Left,
+        KeyCode::Char('$'),
+        KeyCode::Char('0'),
+    ] {
+        pager.handle(code.into());
+        pager.layout(area);
+        assert!(!pager.chop);
+        assert_eq!(pager.left, 0);
+        assert_eq!(pager.rows[1].line.to_string(), "ghij");
+    }
+    press(&mut pager, 'S');
     pager.layout(area);
     press(&mut pager, '$');
     pager.layout(area);

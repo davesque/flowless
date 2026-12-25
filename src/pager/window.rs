@@ -1,24 +1,16 @@
 //! Coordinate formatted page loads with the visible region.
-use crate::document::cache::{
-    BLOCK,
-    Edge,
-    Page,
-    PageCache,
-};
-use ratatui::layout::Rect;
-use std::{
-    fs::File,
-    io::{
-        self,
-        Read,
-        Seek,
-    },
-};
-
 use super::{
     Pager,
     layout::Sizing,
 };
+use crate::document::cache::{
+    BLOCK,
+    Edge,
+    MAX_LINE,
+    Page,
+    PageCache,
+};
+use crate::document::storage::Storage;
 use crate::document::{
     DocumentLine,
     Lines,
@@ -37,8 +29,16 @@ use crate::{
     },
     syntax::Syntax,
 };
+use ratatui::layout::Rect;
+use std::io;
+
+mod long;
+mod search;
+use crate::document::long::LongLine;
 
 pub struct Window {
+    extent: Option<std::ops::Range<u64>>,
+    pending_line: Option<bool>,
     cache: PageCache,
     mode: ColorMode,
     syntax: Syntax,
@@ -48,15 +48,13 @@ pub struct Window {
 
 impl Window {
     pub fn new(
-        mut file: File,
+        mut file: impl Storage,
         mode: ColorMode,
         syntax: Syntax,
         settings: Settings,
     ) -> io::Result<Self> {
-        let mut head = [0; BLOCK];
-        file.rewind()?;
-        let n = file.read(&mut head)?;
-        let sample = &head[..n];
+        let head = file.read(0..file.len()?.min(BLOCK as u64))?;
+        let sample = head.as_slice();
         let mode = if mode.detects_patch(syntax, sample) {
             ColorMode::Diff
         } else {
@@ -72,6 +70,8 @@ impl Window {
             _ => syntax,
         };
         Ok(Self {
+            extent: None,
+            pending_line: None,
             cache: PageCache::new(file, kind)?,
             mode,
             syntax,
@@ -81,6 +81,8 @@ impl Window {
     }
 
     pub fn append(&mut self, bytes: &[u8], pager: &mut Pager) -> io::Result<()> {
+        self.extend_line(pager, true)?;
+        self.extent = None;
         if let Some(page) = self.cache.append(bytes, pager.following)? {
             pager.update(DocumentUpdate {
                 from_line: pager.document.lines.len() - page.lines,
@@ -164,10 +166,10 @@ impl Window {
     }
 
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
-        let (other, data) = self.cache.read(edge, back)?;
+        let limit = if back { 0 } else { self.cache.len };
         let revision = self.table.revision;
         let mut layout = std::mem::take(&mut self.table);
-        let decoded = self.decode_page(edge, back, other, data, &mut layout);
+        let decoded = self.read_page(edge, back, limit, !pager.chop, &mut layout);
         self.table = layout;
         let (page, text) = decoded?;
         if revision != self.table.revision && !self.cache.pages().is_empty() {
@@ -251,59 +253,10 @@ impl Window {
             start,
             end,
             lines: text.lines.len(),
-            ends_line: matches!(data.last(), Some(b'\n' | b'\r')),
             formatted: is_table || formatted.is_some(),
             patch,
         };
         Ok((page, text))
-    }
-
-    // Scan outside the cache in two disjoint intervals. Keep the live viewport
-    // and its table widths intact until a page actually contains a match.
-    pub(super) fn search_pages(
-        &mut self,
-        pager: &mut Pager,
-        scan: &mut super::search::Scan<'_>,
-        wrapped: &mut bool,
-    ) -> io::Result<Option<super::search::Hit>> {
-        let Some(first) = self.cache.pages().front().map(|p| p.start) else {
-            return Ok(None);
-        };
-        let last = self.cache.pages().back().unwrap().end;
-        let back = scan.backward;
-        let bof = Edge::default();
-        let eof = Edge {
-            offset: self.cache.len,
-            ..Default::default()
-        };
-        let intervals = if back {
-            [(first, bof), (eof, last)]
-        } else {
-            [(last, eof), (bof, first)]
-        };
-        let mut layout = self.table.clone();
-        for (i, (mut edge, limit)) in intervals.into_iter().enumerate() {
-            *wrapped = i == 1;
-            while edge.offset != limit.offset {
-                if scan.stop()? {
-                    return Ok(None);
-                }
-                let (other, data) = self.cache.read_to(edge, back, limit.offset)?;
-                let (page, text) = self.decode_page(edge, back, other, data, &mut layout)?;
-                if let Some(hit) = scan.find(&text, 0..page.lines, 0..usize::MAX)? {
-                    self.cache.clear();
-                    self.cache.push(page, false);
-                    self.table = layout;
-                    pager.update(DocumentUpdate { from_line: 0, text });
-                    if self.cache.pretty && self.cache.kind == Paging::Table {
-                        pager.header = self.table.header.clone();
-                    }
-                    return Ok(Some(hit));
-                }
-                edge = other;
-            }
-        }
-        Ok(None)
     }
 
     fn trim(&mut self, pager: &mut Pager) {
@@ -328,6 +281,9 @@ impl Window {
         if pager.following || jump.is_some() {
             let old = self.cache.refresh_len()?;
             let len = self.cache.len;
+            if len != old {
+                self.extent = None;
+            }
             if len < old {
                 self.table = Default::default();
             }
@@ -342,7 +298,21 @@ impl Window {
                 jump = Some(true);
             }
         }
+        if pager.chop
+            && !pager.following
+            && pager.document.lines.len() == 1
+            && let Some(page) = self.cache.pages().front()
+            && page.start.offset == 0
+            && page.end.offset == self.cache.len
+            && matches!(pager.document.lines[0].source, SourceMap::Long(_))
+        {
+            // Vertical jumps within a single line preserve horizontal pan.
+            jump = None;
+        }
         let changed = self.cache.pretty != pager.pretty;
+        if changed && jump.is_none() {
+            self.extend_line(pager, true)?;
+        }
         self.cache.pretty = pager.pretty;
         let reload = self.cache.pages().is_empty() || jump.is_some() || changed;
         let at_end = self
@@ -361,7 +331,13 @@ impl Window {
                 && let Some(page) = self.current(pager)
             {
                 edge = page.start;
+                if changed && !pager.pretty && self.cache.kind == Paging::Json && edge.offset > 0 {
+                    edge.offset =
+                        crate::document::long::boundary(self.cache.storage(), edge.offset, 0)?;
+                    edge.context = Default::default();
+                }
             }
+            self.pending_line = None;
             self.cache.clear();
             pager.update(DocumentUpdate::default());
             pager.top = 0;
@@ -371,7 +347,6 @@ impl Window {
             pager.formatted = false;
             if self.cache.len == 0 {
                 pager.location = None;
-                pager.tail_fragment = false;
                 return Ok(true);
             }
             self.load(edge, end, pager)?;
@@ -386,10 +361,15 @@ impl Window {
         } else {
             at_end && pager.top == pager.end()
         };
+        let horizontal = pager.horizontal_edge.take();
         loop {
             pager.layout(area);
             if anchor_end {
                 pager.top = pager.end();
+            }
+            self.extend_line(pager, pager.chop)?;
+            if self.slide_lines(pager, horizontal)? {
+                continue;
             }
             while pager.top < pager.capacity() {
                 let edge = self.cache.pages().front().unwrap().start;
@@ -421,22 +401,21 @@ impl Window {
             .last()
             .and_then(|row| self.page_for(row.source))
             .unwrap_or(page);
-        pager.tail_fragment = !pager.pretty
-            && self.cache.kind == Paging::Json
-            && last.end.offset == self.cache.len
-            && last.lines == 1
-            && self
-                .cache
-                .pages()
-                .iter()
-                .rev()
-                .nth(1)
-                .is_some_and(|prev| !prev.ends_line);
         pager.formatted = page.formatted;
+        let start = pager
+            .visible()
+            .next()
+            .and_then(|r| pager.visible_bytes(r))
+            .map_or(page.start.offset, |r| r.start);
+        let stop = pager
+            .visible()
+            .last()
+            .and_then(|r| pager.visible_bytes(r))
+            .map_or(last.end.offset, |r| r.end);
         pager.location = Some(format!(
             "bytes {}–{} / {}",
-            page.start.offset + 1,
-            last.end.offset,
+            (start + 1).min(stop),
+            stop,
             self.cache.len
         ));
         Ok(reload)
