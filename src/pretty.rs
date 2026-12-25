@@ -1,3 +1,8 @@
+mod table;
+pub use table::{
+    TableLayout,
+    TableRow,
+};
 mod formats;
 pub const DEFAULT_INDENT: u8 = 2;
 pub use formats::{

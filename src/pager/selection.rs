@@ -37,6 +37,21 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    pub(super) fn relocate(
+        &mut self,
+        index: usize,
+        old: &crate::pretty::TableRow,
+        new: &crate::pretty::TableRow,
+    ) {
+        for point in [&mut self.anchor, &mut self.head] {
+            if point.line == index {
+                let width = point.end - point.start;
+                point.start = old.relocate(new, point.start);
+                point.end = point.start + width;
+            }
+        }
+    }
+
     pub(super) fn last_line(self) -> usize {
         self.anchor.max(self.head).line
     }
@@ -63,9 +78,18 @@ impl Selection {
         let first = self.anchor.min(self.head).line;
         for line in first..=self.last_line() {
             if line > first {
-                text.push('\n');
+                let ending = pager
+                    .table
+                    .get(line - 1)
+                    .and_then(Option::as_ref)
+                    .map_or("\n", |row| row.ending());
+                text.push_str(ending);
             }
             let cells = self.cells(line);
+            if let Some(Some(row)) = pager.table.get(line) {
+                text.push_str(row.selected(cells));
+                continue;
+            }
             for glyph in layout::glyphs(&pager.document.lines[line]) {
                 if cells.contains(&glyph.cells.start) {
                     text.push_str(glyph.symbol);
@@ -123,7 +147,8 @@ impl Pager {
         if col >= self.columns as usize || x >= self.width as usize || event.row >= self.height {
             return None;
         }
-        let index = self.top + col as isize * self.height as isize + event.row as isize;
+        let y = event.row.checked_sub(self.pinned_at(self.top))?;
+        let index = self.top + col as isize * self.body_height() as isize + y as isize;
         let row = self.rows.get(usize::try_from(index).ok()?)?;
         Some((row, x as u16))
     }

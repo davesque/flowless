@@ -64,6 +64,7 @@ pub struct Window {
     settings: Settings,
     pages: VecDeque<Page>,
     pretty: bool,
+    table: pretty::TableLayout,
 }
 
 impl Window {
@@ -101,6 +102,7 @@ impl Window {
             settings,
             pages: VecDeque::new(),
             pretty: false,
+            table: Default::default(),
         })
     }
 
@@ -114,7 +116,7 @@ impl Window {
                 let start = pager.document.lines.len() - page.lines;
                 pager.update(DocumentUpdate {
                     from_line: start,
-                    text: Text::default(),
+                    ..Default::default()
                 });
                 self.load(page.start, false, pager)?;
             }
@@ -242,12 +244,92 @@ impl Window {
         )))
     }
 
+    fn table_page(
+        &mut self,
+        data: &[u8],
+        start: Edge,
+        pager: &mut Pager,
+    ) -> io::Result<Option<DocumentUpdate>> {
+        let decoder = Decoder::new(self.mode).with_syntax(self.syntax);
+        // Following or enabling pretty mode at EOF can skip the header page.
+        if self.table.revision == 0 && start.offset != 0 {
+            let (_, head) = self.read(Edge::default(), false)?;
+            decoder.formatted_view(&head, self.settings, true, &mut self.table)?;
+        }
+        let revision = self.table.revision;
+        let view =
+            decoder.formatted_view(data, self.settings, start.offset == 0, &mut self.table)?;
+        if revision != self.table.revision && !pager.table.is_empty() {
+            self.realign(pager, &decoder)?;
+        }
+        Ok(view)
+    }
+
+    // Replay only resident pages when a new width or type changes the layout.
+    // Use the original records held by the source maps, even for live pipes.
+    fn realign(&self, pager: &mut Pager, decoder: &Decoder) -> io::Result<()> {
+        let anchor = pager
+            .rows
+            .get(pager.top.max(0) as usize)
+            .map(|row| (row.source, row.offset));
+        let mut first = 0;
+        for page in &self.pages {
+            let end = first + page.lines;
+            if pager.table[first].is_some() {
+                let mut data = String::new();
+                for row in pager.table.range(first..end).flatten() {
+                    data.push_str(row.original());
+                }
+                let mut layout = self.table.clone();
+                let view = decoder
+                    .formatted_view(
+                        data.as_bytes(),
+                        self.settings,
+                        page.start.offset == 0,
+                        &mut layout,
+                    )?
+                    .ok_or_else(|| io::Error::other("Failed to realign table"))?;
+                for (index, (map, line)) in
+                    (first..end).zip(view.table.into_iter().zip(view.text.lines))
+                {
+                    let old = pager.table[index].replace(map).unwrap();
+                    if let Some(selection) = &mut pager.selection {
+                        selection.relocate(index, &old, pager.table[index].as_ref().unwrap());
+                    }
+                    pager.document.lines[index] = line;
+                }
+            }
+            first = end;
+        }
+        if pager.width != 0 {
+            pager.reflow(0);
+            if !pager.chop
+                && pager.top >= 0
+                && let Some((source, offset)) = anchor
+            {
+                pager.top = pager
+                    .rows
+                    .partition_point(|r| {
+                        r.source < source || r.source == source && r.offset <= offset
+                    })
+                    .saturating_sub(1) as isize;
+            }
+        }
+        Ok(())
+    }
+
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
         let (other, data) = self.read(edge, back)?;
         let (start, end) = if back { (other, edge) } else { (edge, other) };
+        let table = if self.pretty && self.kind == Paging::Table {
+            self.table_page(&data, start, pager)?
+        } else {
+            None
+        };
+        let is_table = table.is_some();
         let formatted = match (self.pretty, self.kind) {
             (true, Paging::Json) => pretty::fragment(&data, start.context, self.settings.indent),
-            (true, Paging::Table) => self.settings.render(&data),
+
             (true, Paging::Records) => Some(pretty::records(
                 &data,
                 self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)),
@@ -264,7 +346,11 @@ impl Window {
             self.syntax
         };
         let mut patch = None;
-        let mut text = if self.mode == ColorMode::Diff {
+        let mut maps = Vec::new();
+        let mut text = if let Some(view) = table {
+            maps = view.table;
+            view.text
+        } else if self.mode == ColorMode::Diff {
             let mut state = self.patch_at(start.offset)?;
             let clean = anstream::adapter::strip_bytes(&data).into_vec();
             let text = state.page(&String::from_utf8_lossy(&clean));
@@ -290,7 +376,7 @@ impl Window {
             start,
             end,
             lines: text.lines.len(),
-            formatted: formatted.is_some(),
+            formatted: is_table || formatted.is_some(),
             patch,
         };
         if back {
@@ -298,6 +384,10 @@ impl Window {
         } else {
             self.pages.push_back(page);
         }
+        if self.pretty && self.kind == Paging::Table {
+            pager.header = self.table.header.clone();
+        }
+        pager.map_table(maps, text.lines.len(), back);
         pager.insert(text, back);
         Ok(())
     }
@@ -312,6 +402,7 @@ impl Window {
             let back_row = pager.rows.partition_point(|r| r.source < last);
             if pager.top - front_rows as isize >= pager.capacity() {
                 self.pages.pop_front();
+                pager.table.drain(..first.min(pager.table.len()));
                 pager.document.lines.drain(..first);
                 pager.rows.drain(..front_rows);
                 for row in &mut pager.rows {
@@ -321,6 +412,7 @@ impl Window {
                 pager.shift_selection(-(first as isize));
             } else if back_row as isize >= pager.top + 2 * pager.capacity() {
                 self.pages.pop_back();
+                pager.table.truncate(last);
                 pager.document.lines.truncate(last);
                 pager.rows.truncate(back_row);
                 pager.shift_selection(0);
@@ -334,6 +426,9 @@ impl Window {
         let mut jump = pager.jump.take();
         if pager.following || jump.is_some() {
             let len = self.file.metadata()?.len();
+            if len < self.len {
+                self.table = Default::default();
+            }
             if pager.following
                 && (len != self.len || self.pages.back().is_none_or(|p| p.end.offset != len))
             {

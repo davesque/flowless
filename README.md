@@ -67,6 +67,11 @@ Press Esc or click outside the menu to dismiss it. Only the text you drag
 over gets copied, in column order. Copies keep tabs and original line breaks
 and omit soft wraps, column dividers, colors, and `~` markers.
 
+In pretty-printed CSV and TSV tables, Copy uses the original delimiters
+and line breaks. Select a complete field to include its surrounding quotes,
+or part of a field to copy just that portion of the source. Alignment
+spaces stay out of the clipboard.
+
 Flowless uses `pbcopy` on macOS, `clip.exe` on Windows, `wl-copy` on
 Wayland, and `xclip` on X11. The status bar shows whether the copy succeeded.
 
@@ -146,6 +151,17 @@ For pipes and unknown extensions, `-p` defaults to JSON.
 | `json` | Indented objects and arrays with original key order, duplicate keys, escapes, and number spelling. |
 | `jsonl`, `ndjson` | Each line formatted independently. Malformed records stay visible. |
 
+CSV and TSV tables show likely headers in bold cyan and booleans in blue.
+A first row of nonempty text labels is treated as a header when more
+rows follow. Numeric columns align to the right, including decimals,
+negative values, and scientific notation. Empty cells do not affect
+alignment. Mixed columns and zero-padded IDs stay left-aligned.
+
+When the header scrolls out of view, a copy stays at the top of each
+display column above a thin gray line. The pinned labels move with the
+table as you pan left or right. Neither the copy nor the separator is
+selectable. Press `g` to return to the original header and select its text.
+
 For single JSON documents up to 256 KiB, incomplete or invalid input and
 nesting beyond 128 levels stay in their original form. The `--jsonl`
 shortcut is equivalent to `--format jsonl`.
@@ -174,8 +190,10 @@ incorrect indentation. Very long lines can break across blocks. JSON Lines
 records larger than 64 KiB may appear as unformatted fragments. Multiline
 syntax colors can restart at block boundaries.
 
-Large CSV and TSV files align columns within each block, so widths can
-change as you scroll. Records over 64 KiB can appear as fragments.
+Large CSV and TSV files share one column layout across pages. Columns can
+widen as you encounter longer values. A numeric column switches to left
+alignment if it turns out to contain text. Records over 64 KiB can appear
+as fragments.
 Redirecting a table to a file or pipe aligns columns across the whole
 input and produces a plain-text table.
 

@@ -5,7 +5,6 @@ use crate::syntax::{
 use std::{
     io::{
         self,
-        Cursor,
         Read,
         Seek,
         Write,
@@ -14,7 +13,6 @@ use std::{
 };
 
 use clap::ValueEnum;
-use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, ValueEnum)]
 pub enum Format {
@@ -155,79 +153,6 @@ impl Settings {
             }
         }
     }
-
-    fn table(self, input: &[u8]) -> Option<Vec<u8>> {
-        if input.iter().filter(|&&b| b == b'"').count() % 2 != 0 {
-            return None;
-        }
-        let mut out = Vec::new();
-        self.write_table(Cursor::new(input), &mut out)
-            .ok()?
-            .then_some(out)
-    }
-
-    // Measure once and replay instead of retaining all rows of a large table.
-    fn write_table(self, mut input: impl Read + Seek, mut out: impl Write) -> io::Result<bool> {
-        let mut builder = csv::ReaderBuilder::new();
-        builder
-            .has_headers(false)
-            .delimiter(if self.format == Format::Tsv {
-                b'\t'
-            } else {
-                b','
-            });
-        let value = |field: &str| {
-            field
-                .replace('\n', "\\n")
-                .replace('\r', "\\r")
-                .replace('\t', "\\t")
-        };
-        let mut widths = Vec::new();
-        let mut count = 0u64;
-        let mut valid = true;
-        for record in builder.from_reader(&mut input).records() {
-            let record = match record {
-                Ok(record) => record,
-                Err(e) if e.is_io_error() => return Err(e.into()),
-                Err(_) => {
-                    valid = false;
-                    break;
-                }
-            };
-            count += 1;
-            widths.resize(record.len(), 0);
-            for (field, width) in record.iter().zip(&mut widths) {
-                *width = (*width).max(value(field).width());
-            }
-        }
-        // Keep a single wide field from generating enormous runs of padding.
-        let padded = widths
-            .iter()
-            .take(widths.len().saturating_sub(1))
-            .map(|w| w + self.indent)
-            .sum::<usize>() as u64;
-        let size = input.stream_position()?;
-        input.rewind()?;
-        if !valid || widths.len() < 2 || padded.saturating_mul(count) > size.saturating_mul(32) {
-            io::copy(&mut input, &mut out)?;
-            return Ok(false);
-        }
-        let mut row = String::new();
-        for record in builder.from_reader(input).records() {
-            row.clear();
-            for (col, field) in record?.iter().enumerate() {
-                let cell = value(field);
-                row.push_str(&cell);
-                if col + 1 < widths.len() {
-                    let pad = widths[col].saturating_sub(cell.width()) + self.indent;
-                    row.extend(std::iter::repeat_n(' ', pad));
-                }
-            }
-            row.push('\n');
-            out.write_all(row.as_bytes())?;
-        }
-        Ok(true)
-    }
 }
 
 // Work from source ranges so entity references, namespace prefixes, quotes,
@@ -344,7 +269,7 @@ mod tests {
         );
         assert_eq!(
             render(Format::Tsv, "id\tvalue\na\t123\n", 4),
-            "id    value\na     123\n"
+            "id    value\na       123\n"
         );
         assert_eq!(render(Format::Csv, "a,,z\nb,2,\n", 2), "a     z\nb  2  \n");
     }

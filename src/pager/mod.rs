@@ -28,6 +28,8 @@ use crate::decoder::DocumentUpdate;
 
 pub struct Pager {
     document: Text<'static>,
+    table: std::collections::VecDeque<Option<crate::pretty::TableRow>>,
+    header: Option<std::sync::Arc<ratatui::text::Line<'static>>>,
     sizing: Sizing,
     columns: u16,
     height: u16,
@@ -57,6 +59,8 @@ impl Pager {
         Self {
             sizing: requested.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
             document,
+            table: Default::default(),
+            header: None,
             columns: 1,
             height: 1,
             width: 0,
@@ -88,7 +92,16 @@ impl Pager {
             self.menu = None;
             self.notice = None;
         }
+        if start == 0 {
+            self.header = update
+                .table
+                .first()
+                .filter(|row| row.header)
+                .map(|_| std::sync::Arc::new(update.text.lines[0].clone()));
+        }
+        self.table.truncate(start);
         self.document.lines.truncate(start);
+        self.map_table(update.table, update.text.lines.len(), false);
         self.document.lines.extend(update.text.lines);
         if start == 0 && matches!(self.sizing, Sizing::Auto { .. }) {
             self.sizing = Sizing::auto(&self.document);
@@ -98,8 +111,43 @@ impl Pager {
         }
     }
 
+    // Pages can independently fall back to raw text. Keep source maps
+    // indexed by logical line, including gaps for those unformatted pages.
+    fn map_table(&mut self, rows: Vec<crate::pretty::TableRow>, count: usize, front: bool) {
+        if rows.is_empty() && self.table.is_empty() {
+            return;
+        }
+        self.table.resize_with(self.document.lines.len(), || None);
+        let missing = count - rows.len();
+        let rows = rows.into_iter().map(Some).chain((0..missing).map(|_| None));
+        if front {
+            for row in rows.rev() {
+                self.table.push_front(row);
+            }
+        } else {
+            self.table.extend(rows);
+        }
+    }
+
+    // Reserve space only once the original header and all its wrapped
+    // continuations have scrolled away. Always leave a row for data.
+    fn pinned_at(&self, top: isize) -> u16 {
+        if self.header.is_none() || self.height < 2 || self.rows.is_empty() {
+            return 0;
+        }
+        let source = self.rows[(top.max(0) as usize).min(self.rows.len() - 1)].source;
+        match self.table.get(source) {
+            Some(Some(row)) if !row.header => (self.height - 1).min(2),
+            _ => 0,
+        }
+    }
+
+    fn body_height(&self) -> u16 {
+        self.height - self.pinned_at(self.top)
+    }
+
     fn capacity(&self) -> isize {
-        self.columns as isize * self.height as isize
+        self.columns as isize * self.body_height() as isize
     }
 
     fn visible_range(&self) -> std::ops::Range<usize> {
@@ -114,7 +162,10 @@ impl Pager {
 
     // G and follow mode always use the last full screen.
     fn end(&self) -> isize {
-        (self.rows.len() as isize - self.capacity()).max(0)
+        let columns = self.columns as isize;
+        let unpinned = self.rows.len() as isize - columns * self.height as isize;
+        let reserved = self.pinned_at(unpinned) as isize * columns;
+        (unpinned + reserved).max(0)
     }
 
     // Always keep at least one display row on screen.
@@ -210,8 +261,8 @@ impl Pager {
             KeyCode::Char('b') | KeyCode::PageUp => self.top -= screen,
             KeyCode::Char('d') => self.top += half,
             KeyCode::Char('u') => self.top -= half,
-            KeyCode::Char('l') => self.top += self.height as isize,
-            KeyCode::Char('h') => self.top -= self.height as isize,
+            KeyCode::Char('l') => self.top += self.body_height() as isize,
+            KeyCode::Char('h') => self.top -= self.body_height() as isize,
             KeyCode::Char('g') | KeyCode::Home => {
                 self.following = false;
                 self.jump = Some(false);

@@ -539,3 +539,125 @@ fn patch_jump_in_a_huge_hunk_keeps_change_colors_without_scanning_the_file() {
             .all(|l| l.spans[0].style.bg.is_some())
     );
 }
+
+#[test]
+fn table_maps_follow_page_boundaries_eviction_and_prepend() {
+    use crossterm::event::{
+        MouseButton::Left,
+        MouseEvent,
+        MouseEventKind::*,
+    };
+    let mut file = tempfile().unwrap();
+    for i in 0..18000 {
+        writeln!(file, "{i:05},\"x,y\"").unwrap();
+    }
+    let settings = Settings {
+        format: Format::Csv,
+        ..Default::default()
+    };
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    for _ in 0..6 {
+        let edge = window.pages.back().unwrap().end;
+        window.load(edge, false, &mut pager).unwrap();
+    }
+    let split = window.pages.front().unwrap().lines;
+    pager.top = split as isize - 1;
+    for (kind, column, row) in [(Down(Left), 0, 0), (Up(Left), 12, 1)] {
+        pager.mouse(
+            MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: crossterm::event::KeyModifiers::NONE,
+            },
+            |_| unreachable!(),
+        );
+    }
+    let mut result = String::new();
+    pager.key(KeyCode::Char('c').into(), |s| {
+        result = s.to_string();
+        Ok(())
+    });
+    assert_eq!(
+        result,
+        format!("{:05},\"x,y\"\n{split:05},\"x,y\"", split - 1)
+    );
+    pager.top = pager.end();
+    window.trim(&mut pager);
+    assert!(window.pages.front().unwrap().start.offset > 0);
+    pager.top = 0;
+    page(&mut window, &mut pager);
+    assert_eq!(pager.table.len(), pager.document.lines.len());
+    for (map, line) in pager.table.iter().zip(&pager.document.lines) {
+        assert_eq!(map.as_ref().unwrap().selected(0..5), &line.to_string()[..5]);
+    }
+}
+
+#[test]
+fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
+    use crossterm::event::{
+        KeyModifiers,
+        MouseButton::Left,
+        MouseEvent,
+        MouseEventKind::*,
+    };
+    let mut file = tempfile().unwrap();
+    let data = format!("A,B,C\n{}longer,word,last\n", "x,1,\"keep\"\n".repeat(800));
+    file.write_all(data.as_bytes()).unwrap();
+    let settings = Settings {
+        format: Format::Csv,
+        ..Default::default()
+    };
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    assert_eq!(pager.document.lines[1].to_string(), "x  1  keep");
+    for (kind, column) in [(Down(Left), 6), (Up(Left), 9)] {
+        pager.mouse(
+            MouseEvent {
+                kind,
+                column,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            },
+            |_| unreachable!(),
+        );
+    }
+    pager.top = 2;
+    let edge = window.pages.back().unwrap().end;
+    window.load(edge, false, &mut pager).unwrap();
+    assert_eq!(pager.top, 2);
+    assert_eq!(pager.document.lines[1].to_string(), "x       1     keep");
+    let mut copied = String::new();
+    pager.key(KeyCode::Char('c').into(), |s| {
+        copied = s.to_string();
+        Ok(())
+    });
+    assert_eq!(copied, "\"keep\"");
+}
+
+#[test]
+fn tsv_open_at_end_uses_header_widths_and_resets_after_truncation() {
+    let mut file = tempfile().unwrap();
+    writeln!(file, "Seconds\tName").unwrap();
+    file.write_all(&b"1\ta\n".repeat(70000)).unwrap();
+    let settings = Settings {
+        format: Format::Tsv,
+        ..Default::default()
+    };
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    pager.following = true;
+    page(&mut window, &mut pager);
+    assert!(pager.visible().all(|r| r.line.to_string() == "      1  a"));
+    window.file.set_len(0).unwrap();
+    window.file.rewind().unwrap();
+    window.file.write_all(b"N\tName\n2\tb\n").unwrap();
+    page(&mut window, &mut pager);
+    assert_eq!(pager.document.lines[1].to_string(), "2  b");
+}

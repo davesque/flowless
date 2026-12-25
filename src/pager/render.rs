@@ -41,24 +41,29 @@ impl Pager {
             return;
         }
 
+        let pinned = self.pinned_at(self.top);
         let overscrolled = self.top < 0 || self.top > self.end();
         for col in 0..self.columns {
             let x = area.x + col * self.width.saturating_add(1);
-            let first = self.top + col as isize * self.height as isize;
+            let first = self.top + col as isize * self.body_height() as isize;
             for y in 0..area.height - 1 {
                 if col > 0 {
                     frame.render_widget("│".dark_gray(), Rect::new(x - 1, area.y + y, 1, 1));
                 }
-                let index = first + y as isize;
                 let rect = Rect::new(x, area.y + y, self.width, 1);
+                if y < pinned {
+                    if y == 0 {
+                        draw_slice(frame, rect, self.header.as_deref().unwrap(), self.left);
+                    } else {
+                        frame.render_widget("─".repeat(self.width as usize).dark_gray(), rect);
+                    }
+                    continue;
+                }
+                let index = first + (y - pinned) as isize;
                 if index >= 0
                     && let Some(row) = self.rows.get(index as usize)
                 {
-                    if self.left == 0 {
-                        frame.render_widget(&row.line, rect);
-                    } else {
-                        draw_slice(frame, rect, &row.line, self.left);
-                    }
+                    draw_slice(frame, rect, &row.line, self.left);
                     let highlight = self.highlight(row);
                     if !highlight.is_empty() {
                         let selected = Rect::new(
@@ -146,6 +151,10 @@ impl Pager {
 
 // Clip by display cells, preserving styles and leaving partial wide glyphs blank.
 fn draw_slice(frame: &mut Frame, rect: Rect, line: &Line<'_>, left: usize) {
+    if left == 0 {
+        frame.render_widget(line, rect);
+        return;
+    }
     let mut pos = 0;
     let right = left + usize::from(rect.width);
     for glyph in line.styled_graphemes(Style::default()) {

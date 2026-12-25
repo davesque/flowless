@@ -57,13 +57,17 @@ struct Terminal {
 
 impl Terminal {
     fn start(command: Command) -> Self {
+        Self::sized(command, ROWS, 100)
+    }
+
+    fn sized(command: Command, rows: u16, columns: u16) -> Self {
         let (pty, pts) = blocking::open().unwrap();
         fcntl_setfl(&pty, fcntl_getfl(&pty).unwrap() | OFlags::NONBLOCK).unwrap();
-        pty.resize(Size::new(ROWS, 100)).unwrap();
+        pty.resize(Size::new(rows, columns)).unwrap();
         Self {
             child: command.spawn(pts).unwrap(),
             pty,
-            parser: Parser::new(ROWS.try_into().unwrap(), 100.try_into().unwrap(), 0),
+            parser: Parser::new(rows.try_into().unwrap(), columns.try_into().unwrap(), 0),
             output: Vec::new(),
         }
     }
@@ -555,5 +559,64 @@ fn patch_pipe_recolors_a_split_pair_and_pages_after_growing() {
     term.expect("flowless");
     term.key(b'g');
     term.expect("-old name");
+    term.quit();
+}
+
+#[test]
+fn pretty_csv_and_tsv_share_header_and_body_colors() {
+    for (suffix, sep) in [(".csv", ","), (".tsv", "\t")] {
+        let file = NamedTempFile::with_suffix(suffix).unwrap();
+        fs::write(
+            file.path(),
+            "id,qty,flag\na,3,true\nb,123,false".replace(',', sep),
+        )
+        .unwrap();
+        let mut term = Terminal::start(flowless().arg("-p").arg(file.path()));
+        term.expect("a     3  true");
+        let screen = term.parser.screen();
+        assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), Color::Idx(6));
+        assert!(screen.cell(0, 0).unwrap().bold());
+        assert_eq!(screen.cell(1, 0).unwrap().fgcolor(), Color::Default);
+        assert_eq!(screen.cell(1, 6).unwrap().fgcolor(), Color::Default);
+        assert_eq!(screen.cell(1, 9).unwrap().fgcolor(), Color::Idx(4));
+        term.quit();
+    }
+}
+
+#[test]
+fn wide_tables_keep_columns_aligned_across_both_halves_of_the_screen() {
+    let mut file = NamedTempFile::with_suffix(".csv").unwrap();
+    writeln!(file, "Row,Seconds,Marker,Notes").unwrap();
+    let tail = "x".repeat(600);
+    for n in 1..=750 {
+        let seconds = if n == 110 { 12345678 } else { 5 };
+        writeln!(file, "{n},{seconds},MARK,{tail}").unwrap();
+    }
+    let mut term = Terminal::sized(flowless().arg("-pS").arg(file.path()), 86, 223);
+    term.expect("2 cols");
+    let screen = term.parser.screen();
+    // Columns start at x=0 and x=112. Even the header, in the first
+    // 8 KiB page, must reflow to accommodate row 110 in the second column.
+    for row in 0..85 {
+        for left in [0, 112] {
+            assert_eq!(
+                screen.cell(row, left + 15).unwrap().contents(),
+                "M",
+                "row {row}, left {left}"
+            );
+        }
+    }
+    term.key(b'G');
+    term.expect("750");
+    for left in [0, 112] {
+        let screen = term.parser.screen();
+        assert_eq!(screen.cell(0, left + 15).unwrap().contents(), "M");
+        assert_eq!(screen.cell(1, left).unwrap().contents(), "─");
+        assert_eq!(screen.cell(2, left + 15).unwrap().contents(), "M");
+    }
+    term.key(b'g');
+    term.expect("bytes 1–");
+    assert_ne!(term.parser.screen().cell(1, 0).unwrap().contents(), "─");
+    assert_eq!(term.parser.screen().cell(0, 15).unwrap().contents(), "M");
     term.quit();
 }

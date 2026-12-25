@@ -54,6 +54,7 @@ impl ColorMode {
 pub struct DocumentUpdate {
     pub from_line: usize,
     pub text: Text<'static>,
+    pub table: Vec<pretty::TableRow>,
 }
 
 #[derive(Default)]
@@ -138,25 +139,9 @@ impl Decoder {
             *self = Self::new(self.mode).with_syntax(self.syntax);
         }
         if pretty && self.seen != input.len() {
-            let clean;
-            let source = if input.contains(&0x1b)
-                && (self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)))
+            if let Some(update) =
+                self.formatted_view(input, settings, true, &mut pretty::TableLayout::default())?
             {
-                clean = anstream::adapter::strip_bytes(input).into_vec();
-                &clean
-            } else {
-                input
-            };
-            if let Some(rendered) = settings.render(source) {
-                // Formatted offsets cannot be used to resume decoding raw bytes.
-                let syntax = match (self.mode, self.syntax) {
-                    (ColorMode::Auto, Syntax::Explicit(_)) => self.syntax,
-                    (ColorMode::Auto | ColorMode::Diff, _) => settings.format.syntax(),
-                    _ => Syntax::Off,
-                };
-                let update = Self::new(ColorMode::Auto)
-                    .with_syntax(syntax)
-                    .decode(&rendered)?;
                 self.pretty = true;
                 self.formatted = true;
                 self.seen = input.len();
@@ -174,6 +159,58 @@ impl Decoder {
         let update = self.refresh(input)?;
         self.pretty = pretty;
         Ok(update)
+    }
+
+    pub fn formatted_view(
+        &self,
+        source: &[u8],
+        settings: Settings,
+        first: bool,
+        layout: &mut pretty::TableLayout,
+    ) -> io::Result<Option<DocumentUpdate>> {
+        let clean;
+        let source = if source.contains(&0x1b)
+            && (self.mode == ColorMode::Never
+                || matches!(self.syntax, Syntax::Explicit(_))
+                || settings.format.table() && self.mode == ColorMode::Auto)
+        {
+            clean = anstream::adapter::strip_bytes(source).into_vec();
+            &clean
+        } else {
+            source
+        };
+        if settings.format.table() && !source.contains(&0x1b) {
+            let Some((mut text, table)) =
+                settings.table_view(source, first, self.mode == ColorMode::Auto, layout)
+            else {
+                return Ok(None);
+            };
+            if let Syntax::Explicit(language) = self.syntax {
+                let mut source = Source::new(language);
+                for line in &mut text.lines {
+                    *line = source.line(&line.to_string());
+                }
+            }
+            return Ok(Some(DocumentUpdate {
+                from_line: 0,
+                text,
+                table,
+            }));
+        }
+        let Some(rendered) = settings.render(source) else {
+            return Ok(None);
+        };
+        let syntax = match (self.mode, self.syntax) {
+            (ColorMode::Auto, Syntax::Explicit(_)) => self.syntax,
+            (ColorMode::Auto | ColorMode::Diff, _) if !settings.format.table() => {
+                settings.format.syntax()
+            }
+            _ => Syntax::Off,
+        };
+        Self::new(ColorMode::Auto)
+            .with_syntax(syntax)
+            .decode(&rendered)
+            .map(Some)
     }
 
     pub fn refresh(&mut self, input: &[u8]) -> io::Result<Option<DocumentUpdate>> {
@@ -254,14 +291,22 @@ impl Decoder {
                 .collect();
             let text = patch.render(&complete, &partial);
             self.line = from_line + text.lines.len() - usize::from(!partial.is_empty());
-            return Ok(DocumentUpdate { from_line, text });
+            return Ok(DocumentUpdate {
+                from_line,
+                text,
+                ..Default::default()
+            });
         }
         let mut text = self.parse_lines(complete, true)?;
         self.line += text.lines.len();
         if !partial.is_empty() {
             text.lines.extend(self.parse_lines(partial, false)?.lines);
         }
-        Ok(DocumentUpdate { from_line, text })
+        Ok(DocumentUpdate {
+            from_line,
+            text,
+            ..Default::default()
+        })
     }
 
     fn parse_lines(&mut self, bytes: &[u8], complete: bool) -> io::Result<Text<'static>> {
@@ -320,6 +365,31 @@ fn ansi(bytes: &[u8], initial: Style) -> io::Result<Text<'static>> {
 mod tests {
     use super::*;
     use crate::pager::Pager;
+
+    #[test]
+    fn pretty_tables_handle_color_overrides_and_clear_maps_on_malformed_input() {
+        let settings = Settings {
+            format: Format::Csv,
+            ..Default::default()
+        };
+        let input = b"name,qty\n\x1b[31mfoo\x1b[0m,1\n";
+        for syntax in [
+            Syntax::Off,
+            Syntax::Explicit(crate::syntax::language("rs").unwrap()),
+        ] {
+            let mut decoder = Decoder::default().with_syntax(syntax);
+            let update = decoder.view(input, true, settings).unwrap().unwrap();
+            assert_eq!(update.table[1].selected(0..usize::MAX), "foo,1");
+            assert_eq!(update.text.lines[1].to_string(), "foo     1");
+            let invalid = decoder
+                .view(b"a,b\n1,2,3", true, settings)
+                .unwrap()
+                .unwrap();
+            assert!(invalid.table.is_empty());
+            assert!(!decoder.formatted);
+            assert_eq!(invalid.text.to_string(), "a,b\n1,2,3");
+        }
+    }
 
     #[test]
     fn pretty_stream_switches_between_original_and_formatted_without_stale_offsets() {
