@@ -10,7 +10,10 @@ use crate::{
         Settings,
     },
 };
-use std::io;
+use std::{
+    io,
+    ops::Range,
+};
 
 pub struct StringPage {
     pub far: Edge,
@@ -20,6 +23,42 @@ pub struct StringPage {
 }
 
 impl PageCache {
+    // Recover full nesting depth from a known checkpoint or either file
+    // edge. An oversized raw line can cover arbitrarily many JSON values.
+    pub fn json_edge(&mut self, edge: Edge, offset: u64) -> io::Result<Edge> {
+        self.scan_json(edge, 0..self.len, offset, || Ok(false))
+    }
+
+    // When only quote state is needed, physical line ends are valid
+    // checkpoints too. A JSON string cannot contain a literal newline.
+    pub fn scan_json(
+        &mut self,
+        edge: Edge,
+        bounds: Range<u64>,
+        target: u64,
+        mut stop: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<Edge> {
+        let mut current = [
+            edge,
+            Edge {
+                offset: bounds.start,
+                ..Edge::default()
+            },
+            Edge {
+                offset: bounds.end,
+                ..Edge::default()
+            },
+        ]
+        .into_iter()
+        .min_by_key(|e| e.offset.abs_diff(target))
+        .unwrap();
+        let back = current.offset > target;
+        while current.offset != target && !stop()? {
+            current = self.read_to(current, back, target)?.0;
+        }
+        Ok(current)
+    }
+
     // At a cut inside a string, find its two quotes. Render the surrounding
     // structure with an empty string, retaining just a range for the body.
     pub fn string_page(

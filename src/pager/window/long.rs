@@ -83,7 +83,10 @@ impl Window {
             self.extent = (!more).then(|| span.clone());
             span
         };
-        let mut long = LongLine::new(self.content_range(extent.clone())?);
+        let mut long = LongLine::new(
+            self.content_range(extent.clone())?,
+            self.cache.kind == Paging::Json,
+        );
         let bytes = long.edge(self.cache.storage(), back && wrap)?;
         long.quoted = back
             && wrap
@@ -91,15 +94,24 @@ impl Window {
             && edge.context.scan(&bytes, true).0.quoted;
         // The visible slice can start inside a string. Its quote state
         // belongs to the slice, not the page edge that moves as we scan.
-        let other = Edge {
-            offset: if back { extent.start } else { extent.end },
-            ..Edge::default()
-        };
+        let offset = if back { extent.start } else { extent.end };
+        let other = self.line_edge(edge, offset)?;
         self.decode_page(edge, back, other, bytes, Some(long), layout)
     }
 }
 
 impl Window {
+    fn line_edge(&mut self, from: Edge, offset: u64) -> io::Result<Edge> {
+        if self.cache.kind == Paging::Json && self.pending_line.is_none() {
+            self.cache.json_edge(from, offset)
+        } else {
+            Ok(Edge {
+                offset,
+                ..Edge::default()
+            })
+        }
+    }
+
     fn content_range(&mut self, mut extent: Range<u64>) -> io::Result<Range<u64>> {
         let suffix = self
             .cache
@@ -147,7 +159,8 @@ impl Window {
         line.full = self.content_range(extent.clone())?;
         self.pending_line = more.then_some(back);
         self.extent = (!more).then_some(extent);
-        self.cache.extend_line(back, offset);
+        let edge = self.line_edge(Edge::default(), offset)?;
+        self.cache.extend_line(back, edge);
         Ok(())
     }
 
@@ -201,7 +214,7 @@ impl Window {
                 if earlier {
                     range.start = old.start.saturating_sub(step).max(long.full.start);
                     if !later && !pager.chop && top + 3 * capacity < rows.end {
-                        range.end = old.start + pager.rows[top + 3 * capacity].byte as u64;
+                        range.end = info.source_byte(pager.rows[top + 3 * capacity].byte);
                     } else if pager.chop && !later {
                         range.end = range.end.min(old.start + step);
                     }
@@ -209,12 +222,18 @@ impl Window {
                 if later {
                     range.end = (old.end + step).min(long.full.end);
                     if !earlier && !pager.chop && top > rows.start + 2 * capacity {
-                        range.start = old.start + pager.rows[top - 2 * capacity].byte as u64;
+                        range.start = info.source_byte(pager.rows[top - 2 * capacity].byte);
                     } else if pager.chop && !earlier {
-                        range.start = range.start.max(old.end - step);
+                        range.start = range.start.max(old.end.saturating_sub(step));
                     }
                 }
-                long.origin = long.origin.clamp(old.start, old.end);
+                // UTF-8 and escape alignment can move either physical edge.
+                // Keep a known row boundary inside the retained overlap.
+                if !pager.chop {
+                    let anchor = if earlier { top + capacity } else { top };
+                    let pivot = anchor.clamp(rows.start, rows.end - 1);
+                    long.origin = info.source_byte(pager.rows[pivot].byte);
+                }
                 long.load(self.cache.storage(), range)?
             } else {
                 continue;
@@ -277,30 +296,30 @@ impl Pager {
         edge: Option<bool>,
     ) {
         let current = &self.document.lines[line];
-        let SourceMap::Long(old) = &current.source else {
+        let SourceMap::Long(original) = &current.source else {
             unreachable!()
         };
-        let old = &old.part;
+        let old = &original.part;
         let next = &long.part;
         let delta = if self.selection.is_none() && (!self.chop || edge.is_some()) {
             0
         } else if next.start < old.start {
-            prefix_width(&content, old.start - next.start)
+            prefix_width(&content, long.display_byte(old.start))
         } else {
-            -prefix_width(current, next.start - old.start)
+            -prefix_width(current, original.display_byte(next.start))
         };
         let top = self.top.max(0) as usize;
         let anchor = self
             .rows
             .get(top)
             .filter(|r| r.source == line)
-            .map(|r| (old.start + r.byte as u64).saturating_sub(next.start) as usize);
+            .map(|r| long.display_byte(original.source_byte(r.byte)));
 
         if let Some(hit) = self.search.current.filter(|hit| hit.line == line) {
-            let absolute = old.start + hit.byte as u64;
+            let absolute = original.source_byte(hit.byte);
             self.search.current = next.contains(&absolute).then(|| super::super::search::Hit {
                 line,
-                byte: (absolute - next.start) as usize,
+                byte: long.display_byte(absolute),
             });
         }
         if let Some(selection) = &mut self.selection
@@ -343,11 +362,9 @@ impl Pager {
             return None;
         }
         if !self.chop {
-            let start = long.part.start + row.byte as u64;
-            let len: usize = row.line.spans.iter().map(|s| s.content.len()).sum();
-            return Some(start..(start + len as u64).min(long.part.end));
+            return Some(long.source_byte(row.byte)..long.source_byte(row.end_byte));
         }
-        let mut byte = long.part.start;
+        let mut byte = 0;
         let mut first = None;
         let right = self.left + usize::from(self.width);
         for glyph in layout::glyphs(&self.document.lines[row.source]) {
@@ -357,13 +374,16 @@ impl Pager {
             if glyph.cells.start >= self.left {
                 first.get_or_insert(byte);
             }
-            byte += glyph.symbol.len() as u64;
+            byte += glyph.symbol.len();
         }
-        Some(first.unwrap_or(byte)..byte)
+        Some(long.source_byte(first.unwrap_or(byte))..long.source_byte(byte))
     }
 }
 
-fn prefix_width(line: &ratatui::text::Line<'_>, bytes: u64) -> isize {
+fn prefix_width(line: &ratatui::text::Line<'_>, bytes: usize) -> isize {
     let text = line.to_string();
-    super::super::search::advance(0, text.get(..bytes as usize).unwrap_or(&text)) as isize
+    super::super::search::advance(0, text.get(..bytes).unwrap_or(&text)) as isize
 }
+
+#[cfg(test)]
+mod tests;

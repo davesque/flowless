@@ -47,6 +47,7 @@ pub(super) struct Row {
     pub(super) source: usize,
     pub(super) offset: usize,
     pub(super) byte: usize,
+    pub(super) end_byte: usize,
     pub(super) line: Line<'static>,
 }
 
@@ -129,19 +130,24 @@ impl Pager {
         if width != self.width {
             let top = self.top.max(0) as usize;
             let source = self.rows.get(top).map_or(0, |row| row.source);
-            let start = self.rows.partition_point(|row| row.source < source);
-            let offset = (top - start) * usize::from(self.width);
+            // A wide glyph can leave the last cell of a row empty. Anchor
+            // the actual character, not an estimate based on the row count.
+            let offset = self
+                .rows
+                .get(top)
+                .filter(|_| self.width != 0)
+                .map_or(0, |row| row.offset);
 
             self.width = width.max(1);
             self.reflow(0);
 
-            let start = self.rows.partition_point(|row| row.source < source);
-            let last = self
-                .rows
-                .partition_point(|row| row.source <= source)
-                .saturating_sub(1);
             if self.top >= 0 {
-                self.top = (start + offset / usize::from(self.width)).min(last) as isize;
+                self.top = self
+                    .rows
+                    .partition_point(|row| {
+                        row.source < source || row.source == source && row.offset <= offset
+                    })
+                    .saturating_sub(1) as isize;
             }
         }
         if self.following {
@@ -229,6 +235,7 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
             source,
             offset: 0,
             byte: 0,
+            end_byte: line.spans.iter().map(|s| s.content.len()).sum(),
             line: line.content.clone(),
         });
         return;
@@ -242,7 +249,7 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
         && let crate::document::SourceMap::Long(info) = &line.source
         && info.origin > info.part.start
     {
-        let pivot = (info.origin.min(info.part.end) - info.part.start) as usize;
+        let pivot = info.display_byte(info.origin.min(info.part.end));
         let text = line.to_string();
         if let Some(prefix) = text.get(..pivot) {
             let mut cells = 0;
@@ -275,6 +282,7 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
                     source,
                     offset,
                     byte,
+                    end_byte: consumed + usize::from(i > 0),
                     line: std::mem::take(&mut output),
                 });
                 offset = start;
@@ -291,6 +299,7 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
         source,
         offset,
         byte,
+        end_byte: consumed,
         line: output,
     });
 }

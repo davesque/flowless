@@ -60,13 +60,13 @@ impl PageCache {
         self.pages.clear();
     }
 
-    pub fn extend_line(&mut self, back: bool, offset: u64) {
+    pub fn extend_line(&mut self, back: bool, edge: Edge) {
         debug_assert_eq!(self.pages.len(), 1);
         let page = self.pages.front_mut().unwrap();
         if back {
-            page.start.offset = offset;
+            page.start = edge;
         } else {
-            page.end.offset = offset;
+            page.end = edge;
         }
     }
 

@@ -25,6 +25,10 @@ pub struct LongLine {
     /// Absolute byte from which to lay out complete rows in both directions.
     pub origin: u64,
     pub quoted: bool,
+    json: bool,
+    // (source, decoded) offsets after each length-changing edit. Ordinary
+    // UTF-8 needs no entries. Both offsets are relative to this slice.
+    offsets: Vec<(usize, usize)>,
 }
 
 // JSON preserves the bytes between the quotes. Only the surrounding
@@ -39,7 +43,7 @@ pub struct FormattedString {
 impl FormattedString {
     pub fn into_line(self) -> LongLine {
         let len = (self.prefix.len() + self.suffix.len()) as u64 + self.body.end - self.body.start;
-        let mut line = LongLine::new(0..len);
+        let mut line = LongLine::new(0..len, true);
         line.formatted = Some(Arc::new(self));
         line
     }
@@ -117,38 +121,153 @@ pub fn scan_line(
 }
 
 impl LongLine {
-    pub fn new(full: Range<u64>) -> Self {
+    pub fn new(full: Range<u64>, json: bool) -> Self {
         Self {
             origin: full.start,
             formatted: None,
             quoted: false,
+            json,
+            offsets: Vec::new(),
             part: full.clone(),
             full,
         }
     }
 
-    pub fn load(&mut self, file: &mut dyn Storage, range: Range<u64>) -> io::Result<Vec<u8>> {
-        let read = range.start..(range.end + 1).min(self.full.end);
-        let mut data = match &self.formatted {
-            Some(formatted) => formatted.read(file, read)?,
-            None => file.read(read)?,
+    pub fn source_byte(&self, decoded: usize) -> u64 {
+        let i = self.offsets.partition_point(|&(_, d)| d <= decoded);
+        let (raw, shown) = self.offsets[..i].last().copied().unwrap_or_default();
+        self.part.start + (raw + decoded - shown) as u64
+    }
+
+    pub fn display_byte(&self, absolute: u64) -> usize {
+        let raw = absolute.saturating_sub(self.part.start) as usize;
+        let i = self.offsets.partition_point(|&(r, _)| r <= raw);
+        let (source, shown) = self.offsets[..i].last().copied().unwrap_or_default();
+        shown + raw - source
+    }
+
+    fn map_bytes(&mut self, bytes: &[u8]) {
+        self.offsets.clear();
+        let mut raw = 0;
+        let mut decoded = 0;
+        let mut record = |part: &[u8]| {
+            // ANSI escapes have source bytes but no printed characters.
+            let offset = part.as_ptr() as usize - bytes.as_ptr() as usize;
+            if offset != raw {
+                raw = offset;
+                self.offsets.push((raw, decoded));
+            }
+            for chunk in part.utf8_chunks() {
+                raw += chunk.valid().len();
+                decoded += chunk.valid().len();
+                if !chunk.invalid().is_empty() {
+                    raw += chunk.invalid().len();
+                    decoded += char::REPLACEMENT_CHARACTER.len_utf8();
+                    self.offsets.push((raw, decoded));
+                }
+            }
         };
-        let mut end = (range.end - range.start) as usize;
-        let min = end.saturating_sub(3);
+        if bytes.contains(&0x1b) {
+            anstream::adapter::strip_bytes(bytes).for_each(record);
+        } else {
+            record(bytes);
+        }
+    }
+
+    fn read(&self, file: &mut dyn Storage, range: Range<u64>) -> io::Result<Vec<u8>> {
+        match &self.formatted {
+            Some(formatted) => formatted.read(file, range),
+            None => file.read(range),
+        }
+    }
+
+    // Count bytes already read from an incomplete JSON escape. For a run
+    // of backslashes, only an odd count escapes the character that follows.
+    fn partial_escape(
+        &self,
+        file: &mut dyn Storage,
+        mut from: u64,
+        prefix: &[u8],
+    ) -> io::Result<usize> {
+        let last = &prefix[prefix.len().saturating_sub(5)..];
+        let Some(index) = memchr::memrchr(b'\\', last) else {
+            return Ok(0);
+        };
+        let tail = &last[index..];
+        if tail.len() > 1 && !(tail[1] == b'u' && tail[2..].iter().all(u8::is_ascii_hexdigit)) {
+            return Ok(0);
+        }
+        let slashes = |s: &[u8]| s.iter().rev().take_while(|b| **b == b'\\').count();
+        let before = &prefix[..prefix.len() - tail.len() + 1];
+        let mut count = slashes(before);
+        if count == before.len() {
+            while from > self.full.start {
+                let start = from.saturating_sub(MAX_LINE as u64).max(self.full.start);
+                let earlier = self.read(file, start..from)?;
+                let n = slashes(&earlier);
+                count += n;
+                if n < earlier.len() {
+                    break;
+                }
+                from = start;
+            }
+        }
+        Ok(if count.is_multiple_of(2) {
+            0
+        } else {
+            tail.len()
+        })
+    }
+
+    pub fn load(&mut self, file: &mut dyn Storage, range: Range<u64>) -> io::Result<Vec<u8>> {
+        // A JSON escape uses at most six bytes. Keep enough lookbehind to
+        // distinguish an escaped quote from one that opens or closes a string.
+        let from = if self.json {
+            range.start.saturating_sub(6).max(self.full.start)
+        } else {
+            range.start
+        };
+        let read = from..(range.end + 1).min(self.full.end);
+        let mut data = self.read(file, read)?;
+        let mut start = (range.start - from) as usize;
+        let mut end = (range.end - from) as usize;
+        if self.json && data.iter().all(|b| *b == b'\\') {
+            // Keep pairs together at artificial cuts. An unterminated
+            // escape at the real end still belongs to the displayed text.
+            if range.end < self.full.end {
+                end -= (end - start) % 2;
+            }
+        } else if self.json {
+            if range.end < self.full.end {
+                end -= self
+                    .partial_escape(file, from, &data[..end])?
+                    .min(end - start);
+            }
+            let prefix = self.partial_escape(file, from, &data[..start])?;
+            if prefix != 0 {
+                let len = if data.get(start - prefix + 1) == Some(&b'u') {
+                    6
+                } else {
+                    2
+                };
+                start = (start + len - prefix).min(end);
+            }
+        }
+        let min = end.saturating_sub(3).max(start);
         while end > min && data.get(end).is_some_and(|b| b & 0xc0 == 0x80) {
             end -= 1;
         }
         data.truncate(end);
-        let skip = if range.start > self.full.start {
-            data.iter()
+        if range.start > self.full.start {
+            start += data[start..]
+                .iter()
                 .take_while(|b| **b & 0xc0 == 0x80)
                 .count()
-                .min(3)
-        } else {
-            0
-        };
-        data.drain(..skip);
-        self.part = range.start + skip as u64..range.start + end as u64;
+                .min(3);
+        }
+        data.drain(..start);
+        self.part = from + start as u64..from + end as u64;
+        self.map_bytes(&data);
         Ok(data)
     }
 

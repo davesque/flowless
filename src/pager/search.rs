@@ -267,7 +267,7 @@ impl Pager {
             let byte = if let SourceMap::Long(long) = &self.document.lines[line].source {
                 // Search boundaries for a long line are absolute file offsets.
                 let local = byte.min(self.document.lines[line].to_string().len());
-                long.part.start as usize + local + usize::from(byte == usize::MAX)
+                long.source_byte(local) as usize + usize::from(byte == usize::MAX)
             } else {
                 byte
             };

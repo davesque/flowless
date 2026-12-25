@@ -88,9 +88,16 @@ impl Window {
                 start.saturating_sub(8).max(line.full.start)
                     ..(end + MAX_LINE as u64).min(line.full.end),
             )?;
-            let text = String::from_utf8_lossy(&data);
+            let clean;
+            let input = if data.contains(&0x1b) {
+                clean = anstream::adapter::strip_bytes(&data).into_vec();
+                &clean
+            } else {
+                &data
+            };
+            let text = String::from_utf8_lossy(input);
             let mut matching = scan.regex.find_iter(&text).filter(|m| {
-                let byte = sample.part.start + m.start() as u64;
+                let byte = sample.source_byte(m.start());
                 (start..end).contains(&byte)
                     && (m.end() < text.len() || sample.part.end == line.full.end)
             });
@@ -100,25 +107,41 @@ impl Window {
                 matching.next()
             };
             if let Some(hit) = hit {
-                let byte = sample.part.start + hit.start() as u64;
+                let byte = sample.source_byte(hit.start());
                 let mut result = line.clone();
                 let half = MAX_LINE as u64 / 2;
                 let begin = byte.saturating_sub(half).max(line.full.start);
                 let data = result.load(
                     self.cache.storage(),
-                    begin..(byte + half.max(hit.len() as u64)).min(line.full.end),
+                    begin
+                        ..(byte + half)
+                            .max(sample.source_byte(hit.end()))
+                            .min(line.full.end),
                 )?;
                 result.origin = result.part.start;
                 if self.cache.kind == Paging::Json {
                     result.quoted = if line.formatted.is_some() {
                         result.part.start > 0
                     } else {
-                        pretty::Context::default().scan(&data, false).0.quoted
-                            && result.part.end == line.full.end
+                        let mut anchor = Edge {
+                            offset: line.part.start,
+                            ..Edge::default()
+                        };
+                        anchor.context.quoted = line.quoted;
+                        let state = self.cache.scan_json(
+                            anchor,
+                            line.full.clone(),
+                            result.part.start,
+                            || scan.stop(),
+                        )?;
+                        if scan.canceled {
+                            return Ok(None);
+                        }
+                        state.context.quoted
                     };
                 }
                 let content = self.line_content(&data, &result)?;
-                let relative = (byte - result.part.start) as usize;
+                let relative = result.display_byte(byte);
                 return Ok(Some((
                     DocumentLine {
                         content,

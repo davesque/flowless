@@ -157,7 +157,7 @@ fn multibyte_characters_and_crlf_survive_a_read_boundary() {
     use std::io::Write;
     let mut file = tempfile::tempfile().unwrap();
     file.write_all("a界🌎".as_bytes()).unwrap();
-    let mut line = LongLine::new(0..8);
+    let mut line = LongLine::new(0..8, false);
     assert_eq!(line.load(&mut file, 0..6).unwrap(), "a界".as_bytes());
     assert_eq!(line.load(&mut file, 2..8).unwrap(), "🌎".as_bytes());
     assert_eq!(line.part, 4..8);
@@ -165,4 +165,17 @@ fn multibyte_characters_and_crlf_survive_a_read_boundary() {
     file.write_all(b"\r\nnext").unwrap();
     assert_eq!(boundary(&mut file, 0, MIB + 5).unwrap(), MIB + 1);
     assert_eq!(boundary(&mut file, MIB + 5, 0).unwrap(), MIB + 1);
+}
+
+#[test]
+fn a_slice_can_end_inside_a_run_of_escapes_or_at_a_damaged_eof() {
+    use super::long::LongLine;
+    use std::io::Write;
+
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&[b'\\'; 101]).unwrap();
+    let mut line = LongLine::new(0..101, true);
+    assert_eq!(line.load(&mut file, 20..71).unwrap().len(), 50);
+    assert_eq!(line.load(&mut file, 20..101).unwrap().len(), 81);
+    assert_eq!(line.part.end, 101);
 }

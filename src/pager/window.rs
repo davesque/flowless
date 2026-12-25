@@ -345,9 +345,9 @@ impl Window {
             {
                 edge = page.start;
                 if changed && !pager.pretty && self.cache.kind == Paging::Json && edge.offset > 0 {
-                    edge.offset =
+                    let offset =
                         crate::document::long::boundary(self.cache.storage(), edge.offset, 0)?;
-                    edge.context = Default::default();
+                    edge = self.cache.json_edge(edge, offset)?;
                 }
             }
             self.pending_line = None;
