@@ -1115,6 +1115,29 @@ mod searching {
         assert_eq!(p.notice.as_deref(), Some("Pattern not found"));
     }
     #[test]
+    fn invalid_pane_commands_leave_the_current_layout_alone() {
+        let mut p = numbered();
+        for arg in ["", "0", "-1", "65536", "foo", "auto 2", "2 3"] {
+            type_text(&mut p, &format!(":panes {arg}"));
+            key(&mut p, Enter);
+            assert!(p.notice.as_deref().unwrap().contains(":panes auto"));
+            assert!(matches!(p.sizing, Sizing::Fixed(3)));
+        }
+    }
+
+    #[test]
+    fn changing_panes_while_following_keeps_the_end_visible() {
+        let mut p = numbered();
+        let area = Rect::new(0, 0, 200, 11);
+        p.layout(area);
+        type_text(&mut p, "F:panes  2 ");
+        key(&mut p, Enter);
+        p.layout(area);
+        assert!(p.following);
+        assert_eq!((p.panes, p.top), (2, 80));
+    }
+
+    #[test]
     fn prompt_editing_history_and_commands() {
         let mut p = Pager::new(Text::from("猫cat"), Some(1));
         p.layout(Rect::new(0, 0, 40, 6));
@@ -1333,7 +1356,7 @@ fn help_groups_commands_and_reflows_on_resize() {
                 "Prompt editing",
                 "Selection and copy",
                 "Follow",
-                "Help and quit",
+                "Commands and quit",
             ] {
                 assert!(text.contains(title), "{title} missing at {width}");
             }
@@ -1345,6 +1368,8 @@ fn help_groups_commands_and_reflows_on_resize() {
                 "↑ / ↓",
                 "Home/End   Ctrl+A/Ctrl+E",
                 "Esc, Ctrl+C, Ctrl+X",
+                ":panes N",
+                ":panes auto",
                 ":h, :help, F1",
             ] {
                 assert!(text.contains(keys), "{keys} missing at {width}");

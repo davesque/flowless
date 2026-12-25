@@ -174,6 +174,28 @@ fn keys_and_resize_reflow_the_screen() {
 }
 
 #[test]
+fn pane_commands_preserve_position_and_restore_auto_sizing() {
+    let mut file = NamedTempFile::new().unwrap();
+    for n in 1..=100 {
+        writeln!(file, "row{n:03}").unwrap();
+    }
+    let mut term = Terminal::start(flowless().args(["-n", "1"]).arg(file.path()));
+    term.expect("1–8 / 100   1 pane");
+    term.key(b'f');
+    term.expect("9–16 / 100");
+    term.pty.write_all(b":p\t2\r").unwrap();
+    term.expect("9–24 / 100   2 panes");
+    term.resize(200);
+    term.pty.write_all(b":panes a\t").unwrap();
+    term.expect(":panes auto");
+    term.key(b'\r');
+    term.expect("9–32 / 100   3 panes");
+    term.resize(100);
+    term.expect("9–16 / 100   1 pane");
+    term.quit();
+}
+
+#[test]
 fn follow_pauses_catches_up_and_handles_truncation() {
     let mut file = NamedTempFile::new().unwrap();
     let mut term = Terminal::start(flowless().arg("+F").arg(file.path()));

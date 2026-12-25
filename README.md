@@ -37,6 +37,11 @@ and `-c` options still work. Long lines wrap to the pane width.
 For small inputs the status bar counts display rows,
 including wrapped continuations.
 
+To change the layout while reading, type `:panes 3` and press Enter.
+Use `:panes auto` to let Flowless adjust the count again as you resize
+the terminal. Tab completes `:p` to `:panes ` and `:panes a` to `:panes auto`.
+The setting lasts until you quit.
+
 | Keys | Movement |
 | --- | --- |
 | `j`, Down, Enter | Forward one row |

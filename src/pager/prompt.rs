@@ -1,4 +1,7 @@
-use super::Pager;
+use super::{
+    Pager,
+    layout::Sizing,
+};
 use crossterm::event::{
     KeyCode,
     KeyEvent,
@@ -10,6 +13,7 @@ use ratatui::{
     style::Stylize,
     text::Line,
 };
+use std::num::NonZeroU16;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -69,13 +73,14 @@ impl Prompt {
                 .next()
                 .map_or(0, str::len);
         match key.code {
-            Tab if self.prefix == ':'
-                && self.cursor == self.text.len()
-                && !self.text.is_empty()
-                && "help".starts_with(&self.text) =>
-            {
-                self.text.push_str(&"help"[self.cursor..]);
-                self.cursor = self.text.len();
+            Tab if self.prefix == ':' && self.cursor == self.text.len() && !before.is_empty() => {
+                if let Some(completion) = ["help", "panes ", "panes auto"]
+                    .into_iter()
+                    .find(|word| word.starts_with(before) && word.len() > before.len())
+                {
+                    self.text.push_str(&completion[self.cursor..]);
+                    self.cursor = self.text.len();
+                }
             }
             Left => self.cursor = prev,
             Right => self.cursor = next,
@@ -139,12 +144,22 @@ impl Pager {
             prompt.edit(key, &self.search.history);
             self.prompt = Some(prompt);
         } else if prompt.prefix == ':' {
-            match prompt.text.trim() {
-                "h" | "help" => self.help = Some(0),
-                _ => self.notice = Some("Unknown command".into()),
-            }
+            self.command(&prompt.text);
         } else {
             self.start_search(prompt.text, prompt.prefix == '?');
+        }
+    }
+
+    fn command(&mut self, text: &str) {
+        let mut words = text.split_whitespace();
+        match (words.next(), words.next(), words.next()) {
+            (Some("h" | "help"), None, None) => self.help = Some(0),
+            (Some("panes"), Some("auto"), None) => self.sizing = Sizing::auto(&self.document),
+            (Some("panes"), Some(value), None) if let Ok(count) = value.parse::<NonZeroU16>() => {
+                self.sizing = Sizing::Fixed(count.get());
+            }
+            (Some("panes"), _, _) => self.notice = Some("Use :panes 1–65535 or :panes auto".into()),
+            _ => self.notice = Some("Unknown command".into()),
         }
     }
 }

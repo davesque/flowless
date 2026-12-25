@@ -58,7 +58,7 @@ const TOOLS: &[Section] = &[
             ("Backspace", "Close an empty prompt"),
             ("Ctrl+W / Ctrl+U", "Erase previous word / to start"),
             ("Home/End   Ctrl+A/Ctrl+E", "Start / end of input"),
-            ("Tab", "Complete :h to :help"),
+            ("Tab", "Complete command or argument"),
         ],
     },
     Section {
@@ -77,8 +77,10 @@ const TOOLS: &[Section] = &[
         ],
     },
     Section {
-        title: "Help and quit",
+        title: "Commands and quit",
         bindings: &[
+            (":panes N", "Set the pane count"),
+            (":panes auto", "Fit panes automatically"),
             ("q, Esc, Ctrl+C", "Quit when no action is active"),
             (":h, :help, F1", "Open help"),
             ("q, Esc, F1", "Close help"),
