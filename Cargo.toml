@@ -1,8 +1,11 @@
 [package]
 name = "flowless"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
-description = "Read files and Git patches in side-by-side panes"
+description = "Terminal pager that flows text and Git patches across side-by-side panes"
+license = "MIT"
+repository = "https://github.com/davesque/flowless"
+readme = "README.md"
 publish = false
 
 [dependencies]
