@@ -171,3 +171,28 @@ fn display_latency() {
     }
     report("Pipe write to frame", updates);
 }
+
+#[test]
+#[ignore = "run with make bench-display"]
+fn backward_unwrapped_json() {
+    let mut file = NamedTempFile::with_suffix(".json").unwrap();
+    let item = format!(
+        r#"{{"quoted":"漢字 🌎 é \" , {{ [ ] }} : \n\t\r \\","flags":[true,false,null,{{}},[]],"reading":{{"value":-9.12e-43,"id":123456789012345678901234567890}},"text":"{}"}},"#,
+        "x".repeat(380)
+    );
+    println!("Measuring backward paging through unwrapped JSON, 240 × 60...");
+    file.write_all(b"[").unwrap();
+    let batch = item.repeat(1024);
+    for _ in 0..64 {
+        file.write_all(batch.as_bytes()).unwrap();
+    }
+    file.write_all(b"null]").unwrap();
+    let mut display = Display::start(Some(&file));
+    display.frame();
+    display.key(b'G');
+    display.key(b'S');
+    report(
+        "JSON page backward",
+        (0..24).map(|_| display.key(b'b')).collect(),
+    );
+}

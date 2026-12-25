@@ -209,9 +209,13 @@ flowless -F -p events.jsonl
 Flowless pages through large files in a moving window. The threshold is
 256 KiB for most files. TOML, YAML, and XML use a whole-document formatter
 up to 2 MiB. Larger files in those formats open in their original layout.
-The status bar shows the byte range of the block containing the top row
-and the total input size. Automatic pane widths use a local sample.
+The status bar shows the byte range of the blocks on screen and the
+total input size. Automatic pane widths use a local sample.
 A selection clears when one of its endpoints leaves the cache.
+
+For a single long line of raw JSON, press `S` to turn off wrapping.
+Each row shows the start of a block. Press `G` then `$` to see the final
+bytes, or `0` to return to the left edge.
 
 Large JSON documents starting with `{` or `[` are formatted as you browse.
 Flowless assumes the document is well formed, so malformed input can show
@@ -307,7 +311,8 @@ It measures decoding and document updates, excluding layout and terminal
 drawing.
 
 On macOS and Linux, run `make bench-display` to measure first-screen
-latency, row scrolling, paging, resizing, and live pipe updates. The report
+latency, row scrolling, paging, resizing, live pipe updates, and backward
+paging through unwrapped JSON. The report
 shows the median, 95th percentile, and slowest sample in milliseconds.
 Timings end when the pseudo-terminal receives the frame. They exclude
 painting by your terminal emulator.

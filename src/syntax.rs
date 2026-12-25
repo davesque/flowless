@@ -1,4 +1,5 @@
 mod csv;
+mod json;
 
 use std::{
     io,

@@ -23,5 +23,5 @@ pub use json::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     depth: i64,
-    quoted: bool,
+    pub(crate) quoted: bool,
 }

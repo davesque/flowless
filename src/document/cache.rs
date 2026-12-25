@@ -35,6 +35,7 @@ pub struct Page {
     pub end: Edge,
     pub lines: usize,
     pub formatted: bool,
+    pub ends_line: bool,
     pub patch: Option<Box<Patch>>,
 }
 
@@ -240,6 +241,7 @@ mod tests {
                     end: Edge::default(),
                     lines,
                     formatted: false,
+                    ends_line: true,
                     patch: None,
                 },
                 false,

@@ -98,12 +98,15 @@ impl Pager {
         }
     }
 
+    pub(super) fn pane_count(&self, width: u16) -> u16 {
+        self.sizing
+            .count(width, self.height, self.document.lines.len())
+    }
+
     pub(super) fn layout(&mut self, area: Rect) {
         let past_end = self.top > self.end();
         self.height = area.height.saturating_sub(1).max(1);
-        self.panes = self
-            .sizing
-            .count(area.width, self.height, self.document.lines.len());
+        self.panes = self.pane_count(area.width);
         let width = area.width.saturating_sub(self.panes - 1) / self.panes;
         if width != self.width {
             let top = self.top.max(0) as usize;
@@ -196,7 +199,22 @@ pub(super) fn line_width(line: &Line<'_>) -> usize {
     }
 }
 
-fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'_>, width: usize) {
+fn wrap(rows: &mut Vec<Row>, source: usize, line: &Line<'static>, width: usize) {
+    // Unwrapped printable lines already have the spans needed for panning.
+    if width == usize::MAX
+        && !line
+            .spans
+            .iter()
+            .any(|s| s.content.contains(char::is_control))
+    {
+        rows.push(Row {
+            source,
+            offset: 0,
+            line: line.clone(),
+        });
+        return;
+    }
+
     let mut offset = 0;
     let mut output = Line::default();
     for glyph in glyphs(line) {

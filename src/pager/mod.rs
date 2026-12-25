@@ -57,6 +57,7 @@ pub struct Pager {
     notice: Option<String>,
     jump: Option<bool>,
     location: Option<String>,
+    tail_fragment: bool,
     pub format: crate::pretty::Format,
 }
 
@@ -92,6 +93,7 @@ impl Pager {
             notice: None,
             jump: None,
             location: None,
+            tail_fragment: false,
             format: Default::default(),
         }
     }
@@ -231,6 +233,13 @@ impl Pager {
 
     fn pan_to_end(&mut self) {
         let width = usize::from(self.width);
+        // A split line ends in its last fragment, even if earlier fragments
+        // occupy more terminal cells. Keep the closing bytes reachable.
+        if self.tail_fragment && self.chop {
+            let last = self.visible().last().map_or(0, |row| row.line.width());
+            self.pan_to(last.saturating_sub(width));
+            return;
+        }
         // Wrapped continuations share one logical line. Measure each only once.
         let mut previous = None;
         let mut widest = if self.pinned_at(self.top) > 0 {

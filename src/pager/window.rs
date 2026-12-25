@@ -218,8 +218,11 @@ impl Window {
         let mut text = if let Some(view) = table {
             view.text
         } else if !self.cache.pretty
-            && self.cache.kind == Paging::Table
-            && let Some(text) = syntax.csv_page(&data)
+            && let Some(text) = match self.cache.kind {
+                Paging::Table => syntax.csv_page(&data),
+                Paging::Json => syntax.json_page(&data, start.context.quoted),
+                _ => None,
+            }
         {
             text.into()
         } else if self.mode == ColorMode::Diff {
@@ -248,6 +251,7 @@ impl Window {
             start,
             end,
             lines: text.lines.len(),
+            ends_line: matches!(data.last(), Some(b'\n' | b'\r')),
             formatted: is_table || formatted.is_some(),
             patch,
         };
@@ -367,6 +371,7 @@ impl Window {
             pager.formatted = false;
             if self.cache.len == 0 {
                 pager.location = None;
+                pager.tail_fragment = false;
                 return Ok(true);
             }
             self.load(edge, end, pager)?;
@@ -374,44 +379,78 @@ impl Window {
                 pager.sizing = Sizing::auto(&pager.document);
             }
         }
-        pager.layout(area);
-        if reload && end {
-            pager.top = pager.end();
-        }
-        while pager.top < pager.capacity() {
-            let edge = self.cache.pages().front().unwrap().start;
-            if edge.offset == 0 {
-                break;
-            }
-            self.load(edge, true, pager)?;
-            if reload && end {
+        // Reflow can collapse an entire screen of wrapped text into a few
+        // rows. Keep the last screen anchored while loading earlier blocks.
+        let anchor_end = if reload {
+            end
+        } else {
+            at_end && pager.top == pager.end()
+        };
+        loop {
+            pager.layout(area);
+            if anchor_end {
                 pager.top = pager.end();
             }
-        }
-        while (pager.rows.len() as isize) < pager.top + 2 * pager.capacity() {
-            let edge = self.cache.pages().back().unwrap().end;
-            if edge.offset == self.cache.len {
+            while pager.top < pager.capacity() {
+                let edge = self.cache.pages().front().unwrap().start;
+                if edge.offset == 0 {
+                    break;
+                }
+                self.load(edge, true, pager)?;
+                if anchor_end {
+                    pager.top = pager.end();
+                }
+            }
+            while (pager.rows.len() as isize) < pager.top + 2 * pager.capacity() {
+                let edge = self.cache.pages().back().unwrap().end;
+                if edge.offset == self.cache.len {
+                    break;
+                }
+                self.load(edge, false, pager)?;
+            }
+            // Loading more lines can enable additional automatic panes.
+            // Fill their scrollback before the next page-up key arrives.
+            if pager.panes == pager.pane_count(area.width) {
                 break;
             }
-            self.load(edge, false, pager)?;
         }
         self.trim(pager);
         let page = self.current(pager).unwrap();
+        let last = pager
+            .visible()
+            .last()
+            .and_then(|row| self.page_for(row.source))
+            .unwrap_or(page);
+        pager.tail_fragment = !pager.pretty
+            && self.cache.kind == Paging::Json
+            && last.end.offset == self.cache.len
+            && last.lines == 1
+            && self
+                .cache
+                .pages()
+                .iter()
+                .rev()
+                .nth(1)
+                .is_some_and(|prev| !prev.ends_line);
         pager.formatted = page.formatted;
         pager.location = Some(format!(
             "bytes {}–{} / {}",
             page.start.offset + 1,
-            page.end.offset,
+            last.end.offset,
             self.cache.len
         ));
         Ok(reload)
     }
 
     fn current(&self, pager: &Pager) -> Option<&Page> {
-        let mut source = pager
+        let source = pager
             .rows
             .get(pager.top.max(0) as usize)
             .map_or(0, |r| r.source);
+        self.page_for(source)
+    }
+
+    fn page_for(&self, mut source: usize) -> Option<&Page> {
         self.cache
             .pages()
             .iter()

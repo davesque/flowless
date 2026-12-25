@@ -47,7 +47,7 @@ coverage:
 
 .PHONY: bench-display
 bench-display:
-	cargo test --locked --release --test display -- --ignored --nocapture
+	cargo test --locked --release --test display -- --ignored --nocapture --test-threads=1
 
 .PHONY: bench-table
 bench-table:
