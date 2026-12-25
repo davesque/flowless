@@ -1,22 +1,19 @@
 # Flowless
 
-Flowless is a terminal pager for wide screens. Read down the left pane,
-then continue at the top of the next. Press `j` to move the whole view
-forward one row, or `l` to bring the next pane over to the left.
+Flowless is a terminal pager for wide screens. It works much like `less`,
+except text flows down one pane and into the next, like newspaper columns.
 
-![Flowless showing JSON Lines in three panes. Records 101 and 102 are on the left, 103 and 104 in the middle, and 105 and 106 on the right.](docs/readings.png)
+![Six JSON Lines records flowing down three panes, two records per pane](docs/readings.png)
 
 ## Install
 
-### Homebrew
+### Homebrew (coming in 1.0)
 
 ```sh
 brew install davesque/tap/flowless
 ```
 
 ### From source
-
-Build and install Flowless with stable Rust and Cargo.
 
 ```sh
 git clone https://github.com/davesque/flowless.git
@@ -26,56 +23,48 @@ cargo install --locked --path .
 
 ## Quick start
 
-Try a numbered sequence to see how the panes fit together.
-
 ```sh
 seq 1 1000 | flowless -n 3
-```
-
-Press `j` and `k` to scroll, `:h` followed by Enter for help, and `q` to quit.
-Omit `-n` to let Flowless choose the pane count. Change it while reading
-with `:panes 2` or `:panes auto`.
-
-```sh
 git log -p -10 | flowless
 flowless -p data.csv
 flowless --list-languages | flowless -f tsv
 flowless -F server.log
 ```
 
-## What you can do
+Omit `-n` to let Flowless choose the pane count. While reading, use
+`:panes 2` to switch to two panes or `:panes auto` to switch back.
 
-- **Review Git patches.** See syntax highlighting inside added and removed
-  lines, with changed words highlighted in place. No external diff tool is needed.
-- **Browse structured data.** Press `P` to switch between raw and formatted
-  JSON, JSON Lines, CSV, TSV, TOML, YAML, or XML.
-- **Read wide tables.** Pan by field with ← and →. Press `H` to toggle
-  header detection. Select text and press `c` to copy the original CSV or TSV.
-- **Search and follow logs.** Use `/` or `?` for regex search and `n` or `N`
-  to repeat or reverse it. Press `F` to follow new lines and Esc to stop following.
-- **Jump through large files.** Press `G` to go to the end or `g` to return
-  to the start. Flowless loads large files in sections as you read.
+## Features
+
+- Syntax highlighting for over 200 languages and file formats
+- Git diffs with syntax highlighting and word-level changes
+- Pretty-printing for JSON, JSON Lines, CSV, TSV, TOML, YAML, and XML
+- Pinned CSV and TSV headers, with original delimiters preserved on copy
+- Forward and backward regex search
+- Mouse selection and clipboard support
+- On-demand loading of large files
+- Follow mode for live logs
 
 ## Key bindings
 
 | Keys | Action |
 | --- | --- |
-| `j` / `k` | Move forward / back one display row |
-| `h` / `l` | Move back / forward one pane |
-| `f` / `b` | Move forward / back one screen |
+| `j` / `k` | Forward / back one row |
+| `h` / `l` | Back / forward one pane |
+| `f` / `b` | Forward / back one screen |
+| `g` / `G` | Start / end of file |
+| `/` and `?` | Search forward / backward |
+| `P` | Toggle pretty-printing |
 | `S` | Toggle line wrapping |
-| ← / → | Pan left / right when wrapping is off |
-| `:h` | Show all bindings |
+| ← / → | Pan when wrapping is off |
+| `:h` | Show help |
 | `q` | Quit |
 
-See the [user guide](docs/guide.md) for all bindings, search options,
-mouse selection, and [large-file behavior](docs/guide.md#browse-large-files).
-Run `flowless --help` for command-line options.
+## Documentation
 
-## Development
-
-See the [development guide](docs/development.md) for build, test, and
-benchmark instructions, or explore the [roadmap](docs/roadmap.md).
+- [User guide](docs/guide.md)
+- [Development guide](docs/development.md)
+- [Roadmap](docs/roadmap.md)
 
 ## License
 
