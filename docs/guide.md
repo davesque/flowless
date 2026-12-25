@@ -161,7 +161,17 @@ printf '%s\n' '{"id":1}' '{"id":2}' | flowless --jsonl
 ```
 
 Use `-f` or `--format` to select a format and start in pretty mode.
-For pipes and unknown extensions, `-p` defaults to JSON.
+For piped input, `-l` also selects the matching formatter when one is
+available. Use `-p` to start with it enabled, or press `P` while reading.
+
+```sh
+flowless --list-languages | flowless -l tsv  # Start raw, then press P
+flowless --list-languages | flowless -f tsv  # Start with an aligned table
+```
+
+An explicit `-f` or `--jsonl` takes precedence. For named files, the
+extension selects the formatter even when you use `-l` for highlighting.
+The default is JSON when no format matches.
 
 | Format | What you see |
 | --- | --- |

@@ -781,6 +781,24 @@ fn growing_table(format: Format) -> Window {
 }
 
 #[test]
+fn explicit_tsv_keeps_table_colors_when_cached_rows_widen() {
+    let mut window = growing_table(Format::Tsv);
+    window.syntax = Syntax::Explicit(crate::syntax::language("tsv").unwrap());
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    let original_width = pager.document.lines[1].width();
+
+    while window.cache.pages().back().unwrap().end.offset < window.cache.len {
+        let edge = window.cache.pages().back().unwrap().end;
+        window.load(edge, false, &mut pager).unwrap();
+    }
+    let row = &pager.document.lines[1];
+    assert!(row.width() > original_width);
+    assert!(row.spans.iter().all(|span| span.style.fg.is_none()));
+}
+
+#[test]
 fn table_layout_changes_preserve_records_and_raw_toggle() {
     for format in [Format::Csv, Format::Tsv] {
         let mut window = growing_table(format);

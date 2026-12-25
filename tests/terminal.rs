@@ -303,6 +303,47 @@ fn piped_syntax_is_opt_in() {
 }
 
 #[test]
+fn piped_language_list_toggles_between_raw_tsv_and_a_styled_table() {
+    let languages = std::process::Command::new(env!("CARGO_BIN_EXE_flowless"))
+        .arg("--list-languages")
+        .output()
+        .unwrap();
+    assert!(languages.status.success());
+    let mut term = Terminal::start(flowless().args(["-l", "tsv"]).stdin(Stdio::piped()));
+    term.child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&languages.stdout)
+        .unwrap();
+    let check_raw = |term: &mut Terminal| {
+        term.expect("lines 1–8/");
+        let screen = term.parser.screen();
+        assert!(screen.contents().starts_with("Language    Extensions"));
+        assert_eq!(screen.cell(1, 0).unwrap().fgcolor(), Color::Idx(6));
+    };
+    check_raw(&mut term);
+
+    term.key(b'P');
+    term.expect("TSV   x+0   S wrap");
+    let screen = term.parser.screen();
+    assert!(screen.cell(0, 0).unwrap().bold());
+    assert_eq!(screen.cell(1, 0).unwrap().contents(), "─");
+    assert_eq!(screen.cell(2, 0).unwrap().fgcolor(), Color::Default);
+    assert!(
+        screen
+            .contents()
+            .lines()
+            .nth(2)
+            .unwrap()
+            .starts_with("Plain Text")
+    );
+    term.key(b'P');
+    check_raw(&mut term);
+    term.quit();
+}
+
+#[test]
 fn patch_colors_work_without_external_programs() {
     let dir = tempdir().unwrap();
     let mut patch = NamedTempFile::new().unwrap();

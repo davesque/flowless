@@ -110,10 +110,7 @@ impl Window {
         let anchor = pager.row_anchor();
         let mut first = 0;
         for page in self.cache.pages() {
-            let mut syntax = match self.syntax {
-                Syntax::Explicit(language) => Some(crate::syntax::Source::new(language)),
-                _ => None,
-            };
+            let mut syntax = pretty::Format::table_highlighter(self.syntax);
             for index in first..first + page.lines {
                 let current = &mut pager.document.lines[index];
                 let SourceMap::Table(old) = &current.source else {

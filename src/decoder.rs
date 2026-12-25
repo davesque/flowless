@@ -184,8 +184,7 @@ impl Decoder {
             else {
                 return Ok(None);
             };
-            if let Syntax::Explicit(language) = self.syntax {
-                let mut source = Source::new(language);
+            if let Some(mut source) = pretty::Format::table_highlighter(self.syntax) {
                 for line in &mut text.lines {
                     line.content = source.line(&line.to_string());
                 }

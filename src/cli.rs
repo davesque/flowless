@@ -13,10 +13,16 @@ use crate::{
         Syntax,
     },
 };
-use clap::Parser;
+use clap::{
+    Parser,
+    ValueEnum,
+};
 use std::{
     num::NonZeroU16,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 /// Read a file or piped text across side-by-side panes.
@@ -66,7 +72,7 @@ pub struct Options {
     #[arg(short = 'I', long = "IGNORE-CASE", help_heading = "Search")]
     always_ignore_case: bool,
 
-    /// Pretty-print by extension (stdin defaults to JSON)
+    /// Pretty-print by extension or stdin language (default: JSON)
     /// CSV and TSV start with wrapping off
     #[arg(
         verbatim_doc_comment,
@@ -98,9 +104,10 @@ pub struct Options {
     )]
     jsonl: bool,
 
-    /// Highlight by name or extension (rust, py, json)
-    #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG", help_heading = "Syntax highlighting")]
-    language: Option<Language>,
+    /// Highlight by name or extension (rust, py, tsv)
+    /// On stdin, also select the formatter for P and -p
+    #[arg(short = 'l', long, verbatim_doc_comment, group = "color", value_parser = LanguageHint::parse, value_name = "LANG", help_heading = "Syntax highlighting")]
+    language: Option<LanguageHint>,
 
     /// Guess language from the first line, even on stdin
     #[arg(long, group = "color", help_heading = "Syntax highlighting")]
@@ -133,7 +140,30 @@ pub struct Options {
     pub follow: bool,
 
     /// Input file (omit or use - for standard input)
-    pub file: Option<PathBuf>,
+    file: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy)]
+struct LanguageHint {
+    syntax: Language,
+    format: Option<Format>,
+}
+
+impl LanguageHint {
+    fn parse(token: &str) -> Result<Self, String> {
+        // JSON Lines shares the JSON grammar but formats one record at a time.
+        if Format::from_str(token, true) == Ok(Format::Jsonl) {
+            return Ok(Self {
+                syntax: syntax::language("json")?,
+                format: Some(Format::Jsonl),
+            });
+        }
+        let syntax = syntax::language(token)?;
+        Ok(Self {
+            syntax,
+            format: Format::from_language(syntax),
+        })
+    }
 }
 
 impl Options {
@@ -171,12 +201,21 @@ impl Options {
         }
     }
 
+    pub fn path(&self) -> Option<&Path> {
+        self.file.as_deref().filter(|path| path.as_os_str() != "-")
+    }
+
     pub fn settings(&self) -> Settings {
         let format = if self.jsonl {
             Format::Jsonl
+        } else if let Some(format) = self.format {
+            format
+        } else if let Some(path) = self.path() {
+            Format::detect(path)
         } else {
-            self.format
-                .unwrap_or_else(|| Format::detect(self.file.as_deref()))
+            self.language
+                .and_then(|hint| hint.format)
+                .unwrap_or_default()
         };
         Settings {
             format,
@@ -191,7 +230,7 @@ impl Options {
 
     pub fn syntax(&self) -> Syntax {
         if let Some(language) = self.language {
-            Syntax::Explicit(language)
+            Syntax::Explicit(language.syntax)
         } else if self.settings().format.strategy() == Strategy::Records
             && self.color_mode() == ColorMode::Auto
         {
@@ -199,8 +238,7 @@ impl Options {
         } else if self.detect_syntax {
             Syntax::Detect
         } else if self.color_mode() == ColorMode::Auto
-            && let Some(path) = self.file.as_deref()
-            && path.as_os_str() != "-"
+            && let Some(path) = self.path()
         {
             Syntax::file(path)
         } else {
@@ -230,6 +268,43 @@ mod tests {
         let options = Options::parse_from(["flowless", "-F", "-f", "jsonl"]);
         assert!(options.follow);
         assert_eq!(options.settings().format, Format::Jsonl);
+    }
+
+    #[test]
+    fn stdin_language_selects_a_formatter_without_enabling_it() {
+        for (token, format) in [
+            ("tsv", Format::Tsv),
+            ("Tab Separated Values", Format::Tsv),
+            ("CSV", Format::Csv),
+            ("Comma Separated Values", Format::Csv),
+            ("yml", Format::Yaml),
+            ("TOML", Format::Toml),
+            ("xml", Format::Xml),
+            ("json", Format::Json),
+            ("jsonl", Format::Jsonl),
+            ("NDJSON", Format::Jsonl),
+            ("rust", Format::Json),
+        ] {
+            let options = Options::parse_from(["flowless", "-l", token]);
+            assert_eq!(options.settings().format, format, "{token}");
+            assert!(!options.pretty_enabled());
+        }
+    }
+
+    #[test]
+    fn explicit_formats_and_file_extensions_win_over_language_hints() {
+        for (args, format) in [
+            (["--language", "tsv", "-"], Format::Tsv),
+            (["-l", "tsv", "data.csv"], Format::Csv),
+            (["-l", "tsv", "data.txt"], Format::Json),
+            (["-l", "tsv", "--jsonl"], Format::Jsonl),
+        ] {
+            let options = Options::parse_from(std::iter::once("flowless").chain(args));
+            assert_eq!(options.settings().format, format);
+        }
+        let options = Options::parse_from(["flowless", "-l", "tsv", "-f", "yaml"]);
+        assert_eq!(options.settings().format, Format::Yaml);
+        assert!(options.pretty_enabled());
     }
 
     #[test]

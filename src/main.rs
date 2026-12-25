@@ -42,8 +42,8 @@ fn main() -> io::Result<()> {
     if options.list_languages {
         return syntax::list(io::stdout().lock());
     }
-    let input = match options.file.as_deref() {
-        Some(path) if path.as_os_str() != "-" => {
+    let input = match options.path() {
+        Some(path) => {
             let file = File::open(path)?;
             if !io::stdout().is_terminal() {
                 return options.redirect_file(file);

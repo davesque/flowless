@@ -207,7 +207,9 @@ impl Pager {
             self.wrap_header();
             self.reflow(0);
 
-            if self.top >= 0 {
+            // At the start, unpinning a table header must reveal line one.
+            // The old first scrolling row can be the second source line.
+            if self.top > 0 {
                 self.restore_row((source, offset));
             }
         }

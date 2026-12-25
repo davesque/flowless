@@ -105,7 +105,7 @@ fn language_options_are_validated() {
 }
 
 #[test]
-fn pretty_redirect_formats_one_value_or_preserves_the_input() {
+fn redirected_stdin_respects_explicit_and_inferred_formats() {
     use std::{
         io::Write,
         process::Stdio,
@@ -118,6 +118,22 @@ fn pretty_redirect_formats_one_value_or_preserves_the_input() {
             "[\n  3\n]\n",
         ),
         (&["--pretty"][..], "{broken", "{broken"),
+        (&["-l", "tsv"][..], "a\tb\nx\ty\n", "a\tb\nx\ty\n"),
+        (
+            &["-p", "-l", "tsv", "-"][..],
+            "a\tb\nx\ty\n",
+            "a  b\nx  y\n",
+        ),
+        (
+            &["-l", "tsv", "-f", "csv"][..],
+            "a,b\nx,y\n",
+            "a  b\nx  y\n",
+        ),
+        (
+            &["-l", "ndjson", "-p"][..],
+            "[1]\n[2]",
+            "[\n  1\n]\n[\n  2\n]\n",
+        ),
     ] {
         let mut child = Command::new(env!("CARGO_BIN_EXE_flowless"))
             .args(flags)

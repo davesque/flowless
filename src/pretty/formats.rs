@@ -71,11 +71,35 @@ impl Format {
         }
     }
 
-    pub fn detect(path: Option<&Path>) -> Self {
-        path.and_then(Path::extension)
+    pub fn detect(path: &Path) -> Self {
+        path.extension()
             .and_then(|ext| ext.to_str())
             .and_then(|ext| Self::from_str(ext, true).ok())
             .unwrap_or_default()
+    }
+
+    pub fn from_language(language: syntax::Language) -> Option<Self> {
+        // The dedicated CSV grammar has no extensions in the syntax registry.
+        if language.name == "Comma Separated Values" {
+            return Some(Self::Csv);
+        }
+        language
+            .file_extensions
+            .iter()
+            .find_map(|ext| Self::from_str(ext, true).ok())
+    }
+
+    // The table renderer already styles the header and cells. Only an
+    // unrelated language override should recolor the space-aligned text.
+    pub fn table_highlighter(syntax: Syntax) -> Option<syntax::Source> {
+        match syntax {
+            Syntax::Explicit(language)
+                if !Self::from_language(language).is_some_and(Self::table) =>
+            {
+                Some(syntax::Source::new(language))
+            }
+            _ => None,
+        }
     }
 
     pub fn label(self) -> &'static str {
@@ -225,7 +249,7 @@ mod tests {
             ("input.ndjson", Format::Jsonl),
             ("unknown", Format::Json),
         ] {
-            assert_eq!(Format::detect(Some(Path::new(path))), format);
+            assert_eq!(Format::detect(Path::new(path)), format);
             assert!(!format.label().is_empty());
             if !format.table() {
                 assert!(format.syntax().resolve(b"").is_some());
