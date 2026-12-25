@@ -11,18 +11,21 @@ printing. The order is open for discussion.
 | Numeric prefixes | Move 20 rows with `20j`, go back five screens with `5b`, or jump to line 100 with `100g`. |
 | Marks and position history | Save a reading position and jump back after a search or a trip to the end of a file. |
 | Optional line numbers | Show line numbers alongside text, keeping wrapped continuations associated with their line. |
-| Configuration file | Save preferences such as pane count, wrapping, and indentation across sessions. |
+| Configuration file | Save pane count, wrapping, indentation, CSV and TSV header detection, and search case sensitivity across sessions. |
 | Horizontal mouse scrolling | Pan across wide tables by field and across unwrapped text by character column. |
 
-Before adding line jumps and line numbers, decide how they should work
-in pretty mode. For example, one source line of JSON can produce thousands
-of formatted lines. A mark should still lead back to the same text after
-resizing or changing the pane count.
+Line jumps and line numbers should follow the status bar’s logical line
+count. Count each wrapped line once. In pretty mode, count formatted lines
+and include a table header only once, even when it appears in every pane.
+Thus `100g` should jump to logical line 100, while `20j` should move down
+20 display rows. Marks should lead back to the same text after resizing
+or changing the pane count.
 
 ## Pretty-printing candidates
 
-The first four candidates follow the existing `-p`, `--format`, and `P`
-workflow. Keep the two-space default and honor `--indent` where applicable.
+The first four candidates should support `-p` for automatic detection,
+`-f` or `--format` for explicit selection, and `P` to toggle pretty mode.
+Keep the two-space default and honor `--indent` where applicable.
 
 | Format | Proposed behavior |
 | --- | --- |
@@ -42,6 +45,10 @@ Other candidates address different reading tasks.
 
 ## Large files and reliability
 
+- **Line navigation in large files.** How should line jumps work when the
+  status bar shows bytes? Explore building a line index as the reader
+  browses, so opening a file stays fast. Decide how to handle jumps beyond
+  the indexed region and how to track formatted lines in pretty mode.
 - **Search across read boundaries.** Matches spanning more than 64 KiB on
   a single long line can be missed. Test forward and backward searches
   that start on one side of a read boundary and finish on the other.
