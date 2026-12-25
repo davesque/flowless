@@ -487,13 +487,35 @@ fn short_lines_ignore_pan_and_control_characters() {
 }
 
 #[test]
-fn ctrl_c_quits_outside_follow_mode_even_in_help() {
+fn only_q_and_uppercase_q_quit_while_browsing() {
     let mut pager = numbered();
-    let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert!(press(&mut pager, 'x'));
-    assert!(!pager.handle(interrupt));
-    pager.handle(KeyCode::F(1).into());
-    assert!(!pager.handle(interrupt));
+    for key in [
+        KeyCode::Esc.into(),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        KeyEvent::new(KeyCode::Char('q'), KeyModifiers::ALT),
+    ] {
+        assert!(pager.handle(key));
+    }
+    assert!(!press(&mut pager, 'q'));
+    assert!(!press(&mut pager, 'Q'));
+    assert!(!pager.handle(KeyEvent::new(KeyCode::Char('Q'), KeyModifiers::SHIFT)));
+}
+
+#[test]
+fn closing_help_returns_to_browsing() {
+    let mut pager = numbered();
+    for key in [
+        KeyCode::Char('q').into(),
+        KeyCode::Char('Q').into(),
+        KeyCode::Esc.into(),
+        KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+    ] {
+        pager.handle(KeyCode::F(1).into());
+        assert!(pager.help.is_some());
+        assert!(pager.handle(key));
+        assert!(pager.help.is_none());
+    }
 }
 
 #[test]
@@ -762,7 +784,7 @@ mod mouse {
     }
 
     #[test]
-    fn menu_closes_on_scroll_or_replacement_and_ctrl_c_still_quits() {
+    fn menu_closes_on_scroll_interrupt_or_replacement() {
         let mut pager = numbered();
         pager.layout(Rect::new(0, 0, 32, 4));
         send(&mut pager, Down(Left), (0, 0));
@@ -773,13 +795,16 @@ mod mouse {
         assert!(pager.menu.is_none());
         send(&mut pager, Down(Right), (0, 1));
         assert!(pager.menu.is_some());
-        pager.update(update(0, "replacement"));
-        assert!(pager.menu.is_none());
-        assert!(pager.key(KeyCode::Char('c').into(), |_| panic!("unexpected copy")));
-        assert!(!pager.key(
+        assert!(pager.key(
             KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
             |_| panic!("unexpected copy")
         ));
+        assert!(pager.menu.is_none());
+        send(&mut pager, Down(Right), (0, 1));
+        assert!(pager.menu.is_some());
+        pager.update(update(0, "replacement"));
+        assert!(pager.menu.is_none());
+        assert!(pager.key(KeyCode::Char('c').into(), |_| panic!("unexpected copy")));
     }
 
     #[test]

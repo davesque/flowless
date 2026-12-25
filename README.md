@@ -59,14 +59,14 @@ The setting lasts until you quit.
 | `S` | Toggle line wrapping and reset horizontal position |
 | `/` / `?` | Search forward / backward |
 | `n` / `N` | Repeat the search in the same / opposite direction |
-| `:h`, `:help`, F1 | Open help. Scroll with `j` and `k`, then close with `q` or Esc |
+| `:h`, `:help`, F1 | Open help. Scroll with `j` and `k`, then close with `q`, Esc, Ctrl+C, or F1 |
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
 | `P` | Toggle pretty-printing |
 | `F` | Jump to the end and follow new lines |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
-| `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
+| `q`, `Q` | Quit while browsing |
 
 ## Search
 

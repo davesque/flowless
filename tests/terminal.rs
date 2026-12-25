@@ -174,6 +174,19 @@ fn keys_and_resize_reflow_the_screen() {
 }
 
 #[test]
+fn ctrl_c_keeps_browsing_and_uppercase_q_quits() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&b"row\n".repeat(20)).unwrap();
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect("1–8 / 20");
+    term.key(3);
+    term.key(b'j');
+    term.expect("2–9 / 20");
+    term.key(b'Q');
+    term.finish();
+}
+
+#[test]
 fn pane_commands_preserve_position_and_restore_auto_sizing() {
     let mut file = NamedTempFile::new().unwrap();
     for n in 1..=100 {

@@ -284,26 +284,30 @@ impl Pager {
             self.prompt_key(key);
             return true;
         }
-        let screen = self.capacity();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        let half = (screen / 2).max(1);
-        if self.following
-            && (key.code == KeyCode::Esc || ctrl && matches!(key.code, KeyCode::Char('c' | 'x')))
-        {
+        let cancel = key.code == KeyCode::Esc || ctrl && key.code == KeyCode::Char('c');
+        let quit = matches!(key.code, KeyCode::Char('q' | 'Q'))
+            && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT);
+        if self.following && (cancel || ctrl && key.code == KeyCode::Char('x')) {
             self.following = false;
             self.help = None;
             return true;
         }
         if let Some(scroll) = self.help {
             match key.code {
-                KeyCode::Char('c') if ctrl => return false,
                 KeyCode::Char('j') | KeyCode::Down => self.help = Some(scroll + 1),
                 KeyCode::Char('k') | KeyCode::Up => self.help = Some(scroll.saturating_sub(1)),
-                KeyCode::F(1) | KeyCode::Char('q' | 'Q') | KeyCode::Esc => self.help = None,
+                _ if quit || cancel || key.code == KeyCode::F(1) => self.help = None,
                 _ => {}
             }
             return true;
         }
+        if quit {
+            return false;
+        }
+
+        let screen = self.capacity();
+        let half = (screen / 2).max(1);
         let previous = self.top;
         match key.code {
             KeyCode::Char('F') => {
@@ -316,7 +320,7 @@ impl Pager {
                 self.prompt = Some(prompt::Prompt::new(prefix, self.search.history.len()))
             }
             KeyCode::Char('n' | 'N') => self.repeat_search(key.code == KeyCode::Char('N')),
-            KeyCode::Esc if self.search.highlighted => self.search.highlighted = false,
+            KeyCode::Esc => self.search.highlighted = false,
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
             KeyCode::Char('P') => self.set_pretty(!self.pretty),
             KeyCode::Char('S') => self.set_chop(!self.chop),
@@ -330,8 +334,6 @@ impl Pager {
             }
             KeyCode::Right if self.chop => self.pan(true),
             KeyCode::Left if self.chop => self.pan(false),
-            KeyCode::Char('q' | 'Q') | KeyCode::Esc => return false,
-            KeyCode::Char('c') if ctrl => return false,
             KeyCode::Char('j' | 'J') | KeyCode::Down | KeyCode::Enter => self.top += 1,
             KeyCode::Char('k' | 'K') | KeyCode::Up => self.top -= 1,
             KeyCode::Char('e' | 'E') => self.top += 5,

@@ -81,9 +81,9 @@ const TOOLS: &[Section] = &[
         bindings: &[
             (":panes N", "Set the pane count"),
             (":panes auto", "Refit panes to loaded text"),
-            ("q, Esc, Ctrl+C", "Quit when no action is active"),
+            ("q", "Quit"),
             (":h, :help, F1", "Open help"),
-            ("q, Esc, F1", "Close help"),
+            ("q, Esc, Ctrl+C, F1", "Close help"),
         ],
     },
 ];
