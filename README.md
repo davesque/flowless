@@ -7,7 +7,7 @@ except text flows down one pane and into the next, like newspaper columns.
 
 ## Install
 
-### Homebrew (coming in 1.0)
+### Homebrew
 
 ```sh
 brew install davesque/tap/flowless
