@@ -909,6 +909,95 @@ fn search_reaches_uncached_pages_wraps_and_preserves_the_view_on_failure() {
 }
 
 #[test]
+fn automatic_panes_keep_their_width_target_until_explicitly_resampled() {
+    // A single read near EOF contains too few unwrapped rows to fill a pane.
+    let wide = format!("{}\n", "w".repeat(1000)).repeat(150);
+    let data = format!("{}{wide}marker\n{wide}", "short\n".repeat(2000));
+    let area = Rect::new(0, 0, 240, 21);
+    for chop in [false, true] {
+        let mut window = fixture(data.as_bytes(), false);
+        let mut pager = Pager::new(Text::default(), None);
+        pager.set_chop(chop);
+        window.sync(&mut pager, area).unwrap();
+        assert_eq!(pager.panes, 3);
+
+        for key in "Gbf".chars() {
+            pager.handle(KeyCode::Char(key).into());
+            window.sync(&mut pager, area).unwrap();
+            assert_eq!(pager.panes, 3, "after {key}");
+        }
+
+        pager.start_search("marker".into(), true);
+        pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+        window.sync(&mut pager, area).unwrap();
+        assert_eq!(pager.panes, 3);
+        assert_eq!(pager.visible().next().unwrap().line.to_string(), "marker");
+
+        for key in ":panes auto".chars() {
+            pager.handle(KeyCode::Char(key).into());
+        }
+        pager.handle(KeyCode::Enter.into());
+        window.sync(&mut pager, area).unwrap();
+        assert_eq!(pager.panes, 2);
+        assert_eq!(pager.visible().next().unwrap().line.to_string(), "marker");
+
+        pager.handle(KeyCode::Char('g').into());
+        window.sync(&mut pager, area).unwrap();
+        assert_eq!(pager.panes, 2);
+        assert_eq!(pager.visible().next().unwrap().line.to_string(), "short");
+        window.sync(&mut pager, Rect::new(0, 0, 310, 21)).unwrap();
+        assert_eq!(pager.panes, 3);
+    }
+
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), None);
+    pager.following = true;
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.panes, 2);
+    pager.handle(KeyCode::Char('g').into());
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.panes, 2);
+}
+
+#[test]
+fn search_keeps_the_match_visible_when_auto_panes_change() {
+    let wide = format!("{}\n", "w".repeat(98));
+    let short = "short\n".repeat(2000);
+    // The last match is exactly one three-pane screen from EOF. The
+    // earlier match fits in a two-pane row but is offscreen in three.
+    let data = format!(
+        "{short}{}needle\n{short}{}needle\n{}",
+        "x".repeat(75),
+        wide.repeat(3000),
+        wide.repeat(59),
+    );
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), None);
+    let mut area = Rect::new(0, 0, 182, 21);
+    pager.set_chop(true);
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.panes, 3);
+
+    // Resize across the threshold while the search is in progress.
+    for (pattern, width, panes, byte) in [("needle", 181, 2, 0), ("", 182, 3, 75)] {
+        pager.start_search(pattern.into(), true);
+        pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+        area.width = width;
+        window.sync(&mut pager, area).unwrap();
+        let hit = pager.search.current.unwrap();
+        assert_eq!((pager.panes, hit.byte), (panes, byte));
+        assert!(pager.visible().any(|row| row.source == hit.line));
+        assert!((pager.left..pager.left + usize::from(pager.width)).contains(&byte));
+    }
+
+    pager.handle(KeyCode::Char('0').into());
+    pager.handle(KeyCode::Char('j').into());
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.left, 0);
+    assert!(pager.visible().next().unwrap().source > pager.search.current.unwrap().line);
+}
+
+#[test]
 fn search_reveals_offscreen_csv_fields() {
     let mut window = growing_table(Format::Csv);
     let mut pager = Pager::new(Text::default(), Some(1));
@@ -1128,6 +1217,7 @@ fn virtual_gigabyte_has_one_unwrapped_row_and_continuous_wrapped_pages() {
         pager.handle(KeyCode::Char(key).into());
         window.sync(&mut pager, area).unwrap();
         assert!(pager.formatted);
+        assert_eq!(pager.panes, 2, "pretty view after {key}");
         if key == 'G' || key == 'g' {
             let text = pager
                 .visible()

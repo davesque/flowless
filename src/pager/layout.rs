@@ -12,11 +12,11 @@ use unicode_width::UnicodeWidthStr;
 
 pub(super) enum Sizing {
     Fixed(u16),
-    Auto { target: u16 },
+    Auto(Option<u16>),
 }
 
 impl Sizing {
-    pub(super) fn auto(document: &crate::document::Lines) -> Self {
+    fn target_width(document: &crate::document::Lines) -> u16 {
         // Ignore blank lines and occasional outliers. Measure terminal cells,
         // so syntax colors cost nothing and wide characters count twice.
         let mut widths: Vec<_> = document
@@ -26,19 +26,10 @@ impl Sizing {
             .filter(|&n| n > 0)
             .collect();
         let index = (widths.len() * 9).div_ceil(10).saturating_sub(1);
-        let target = if widths.is_empty() {
+        if widths.is_empty() {
             60
         } else {
             (*widths.select_nth_unstable(index).1).clamp(60, 100) as u16
-        };
-        Self::Auto { target }
-    }
-
-    fn fit(&self, width: u16) -> u16 {
-        let available = width.saturating_add(1);
-        match *self {
-            Self::Fixed(count) => count.min(available / 3).max(1),
-            Self::Auto { target } => (available / (target + 1)).max(1),
         }
     }
 }
@@ -96,14 +87,22 @@ impl Pager {
         }
     }
 
-    pub(super) fn pane_count(&self, width: u16) -> u16 {
-        let fit = self.sizing.fit(width);
-        let height = usize::from(self.height);
+    pub(super) fn pane_count(&mut self, width: u16) -> u16 {
+        let available = width.saturating_add(1);
         let lines = &self.document.lines;
-        if fit == 1
-            || matches!(self.sizing, Sizing::Fixed(_))
-            || lines.len() > usize::from(fit - 1) * height
-        {
+
+        // Sample the first populated view, then reuse its target across
+        // page replacements and resizes until the next `:panes auto`.
+        let target = match &mut self.sizing {
+            Sizing::Fixed(count) => return (*count).min(available / 3).max(1),
+            Sizing::Auto(_) if lines.is_empty() => return 1,
+            Sizing::Auto(target) => {
+                *target.get_or_insert_with(|| Sizing::target_width(&self.document))
+            }
+        };
+        let fit = (available / (target + 1)).max(1);
+        let height = usize::from(self.height);
+        if fit == 1 || lines.len() > usize::from(fit - 1) * height {
             return fit;
         }
         if self.chop {
@@ -150,7 +149,11 @@ impl Pager {
                     .saturating_sub(1) as isize;
             }
         }
-        if self.following {
+        if self.search.reveal_pending
+            && let Some(hit) = self.search.current
+        {
+            self.reveal(hit);
+        } else if self.following {
             self.top = self.end();
         } else {
             if !past_end {

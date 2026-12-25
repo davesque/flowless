@@ -63,10 +63,9 @@ pub struct Pager {
 
 impl Pager {
     pub fn new(document: Text<'static>, requested_panes: Option<u16>) -> Self {
-        let document = document.into();
         Self {
-            sizing: requested_panes.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
-            document,
+            sizing: requested_panes.map_or(Sizing::Auto(None), Sizing::Fixed),
+            document: document.into(),
 
             header: None,
             panes: 1,
@@ -118,9 +117,6 @@ impl Pager {
         }
         self.document.lines.truncate(start);
         self.document.lines.extend(update.text.lines);
-        if start == 0 && matches!(self.sizing, Sizing::Auto { .. }) {
-            self.sizing = Sizing::auto(&self.document);
-        }
         if self.width > 0 {
             self.reflow(start);
         }

@@ -80,7 +80,7 @@ const TOOLS: &[Section] = &[
         title: "Commands and quit",
         bindings: &[
             (":panes N", "Set the pane count"),
-            (":panes auto", "Fit panes automatically"),
+            (":panes auto", "Refit panes to loaded text"),
             ("q, Esc, Ctrl+C", "Quit when no action is active"),
             (":h, :help, F1", "Open help"),
             ("q, Esc, F1", "Close help"),

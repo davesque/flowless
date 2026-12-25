@@ -127,6 +127,34 @@ fn automatic_panes_account_for_separators_and_resize() {
 }
 
 #[test]
+fn automatic_panes_measure_tab_stops_and_handle_blank_samples() {
+    for (line, expected) in [("\t".repeat(20), 3), (String::new(), 4)] {
+        let lines = vec![Line::from(line); 100];
+        let mut pager = Pager::new(Text::from(lines), None);
+        pager.layout(Rect::new(0, 0, 250, 21));
+        assert_eq!(pager.panes, expected);
+    }
+}
+
+#[test]
+fn automatic_panes_wait_for_input_and_keep_the_first_width_on_updates() {
+    let mut pager = Pager::new(Text::default(), None);
+    let area = Rect::new(0, 0, 240, 21);
+    pager.layout(area);
+    assert_eq!(pager.panes, 1);
+
+    let wide = format!("{}\n", "x".repeat(98));
+    for (text, panes) in [(wide, 1), ("short\n".repeat(100), 2)] {
+        pager.update(DocumentUpdate {
+            from_line: 0,
+            text: Text::from(text).into(),
+        });
+        pager.layout(area);
+        assert_eq!(pager.panes, panes);
+    }
+}
+
+#[test]
 fn short_input_avoids_empty_panes_unless_requested() {
     let text = Text::from("first\nsecond");
     let area = Rect::new(0, 0, 300, 11);

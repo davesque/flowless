@@ -27,10 +27,13 @@ git log -p -10 | ~/projects/flowless/target/debug/flowless -n 3
 git diff --cached | ~/projects/flowless/target/debug/flowless
 ```
 
-Flowless picks the pane count automatically. It measures nonempty lines
-and targets the width that fits 90% of them, within a range of 60 to 100
-terminal cells. It accounts for dividers, avoids empty panes on short
-inputs, and adjusts when you resize the terminal.
+Flowless picks the pane count automatically when you open a file. It
+keeps that count as you scroll, jump, and search. Resizing the terminal
+adjusts the count using the same target width. Short inputs use fewer
+panes, and growing streams can fill more panes as text arrives.
+
+Flowless uses the 90th percentile of nonempty line widths in the initial
+sample, with a minimum of 60 and a maximum of 100 terminal cells.
 
 Use `-n 3` or `--panes 3` to request three panes. The older `--columns`
 and `-c` options still work. Long lines wrap to the pane width.
@@ -38,8 +41,9 @@ For small inputs the status bar counts display rows,
 including wrapped continuations.
 
 To change the layout while reading, type `:panes 3` and press Enter.
-Use `:panes auto` to let Flowless adjust the count again as you resize
-the terminal. Tab completes `:p` to `:panes ` and `:panes a` to `:panes auto`.
+Use `:panes auto` to fit panes to the currently loaded text and resume
+automatic sizing. This takes a fresh sample even if auto mode is already
+active. Tab completes `:p` to `:panes ` and `:panes a` to `:panes auto`.
 The setting lasts until you quit.
 
 | Keys | Movement |
@@ -213,7 +217,7 @@ Flowless pages through large files in a moving window. The threshold is
 up to 2 MiB. Larger files in those formats open in their original layout.
 The status bar shows a byte range and the total input size. On a single
 oversized line of raw JSON, the range follows the visible text. For other
-views it can include nearby text. Automatic pane widths use a local sample.
+views it can include nearby text.
 A selection clears when one of its endpoints leaves the cache.
 
 For a JSON document stored on one line, try these three views.

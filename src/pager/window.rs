@@ -1,8 +1,5 @@
 //! Coordinate formatted page loads with the visible region.
-use super::{
-    Pager,
-    layout::Sizing,
-};
+use super::Pager;
 use crate::document::cache::{
     BLOCK,
     Edge,
@@ -363,16 +360,13 @@ impl Window {
                 return Ok(true);
             }
             self.load(edge, end, pager)?;
-            if matches!(pager.sizing, Sizing::Auto { .. }) {
-                pager.sizing = Sizing::auto(&pager.document);
-            }
         }
         // Reflow can collapse an entire screen of wrapped text into a few
         // rows. Keep the last screen anchored while loading earlier blocks.
         let anchor_end = if reload {
             end
         } else {
-            at_end && pager.top == pager.end()
+            !pager.search.reveal_pending && at_end && pager.top == pager.end()
         };
         let horizontal = pager.horizontal_edge.take();
         loop {
@@ -407,6 +401,7 @@ impl Window {
                 break;
             }
         }
+        pager.search.reveal_pending = false;
         self.trim(pager);
         let page = self.current(pager).unwrap();
         let last = pager

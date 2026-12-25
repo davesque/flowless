@@ -154,7 +154,7 @@ impl Pager {
         let mut words = text.split_whitespace();
         match (words.next(), words.next(), words.next()) {
             (Some("h" | "help"), None, None) => self.help = Some(0),
-            (Some("panes"), Some("auto"), None) => self.sizing = Sizing::auto(&self.document),
+            (Some("panes"), Some("auto"), None) => self.sizing = Sizing::Auto(None),
             (Some("panes"), Some(value), None) if let Ok(count) = value.parse::<NonZeroU16>() => {
                 self.sizing = Sizing::Fixed(count.get());
             }

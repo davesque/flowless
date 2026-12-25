@@ -27,6 +27,7 @@ pub(super) struct Search {
     pub highlighted: bool,
     pub current: Option<Hit>,
     pub requested: Option<bool>,
+    pub reveal_pending: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,8 +308,12 @@ impl Pager {
                     self.document.lines[hit.line] = replacement;
                     self.reflow(hit.line);
                 }
-                self.reveal(hit);
-                if !paged {
+                if paged {
+                    // A resize can happen during a long search. Reveal the
+                    // hit once the destination layout is known.
+                    self.search.reveal_pending = true;
+                } else {
+                    self.reveal(hit);
                     self.top = self.top.min(self.end());
                 }
                 wrapped.then(|| {
@@ -323,7 +328,7 @@ impl Pager {
         Ok(())
     }
 
-    fn reveal(&mut self, hit: Hit) {
+    pub(super) fn reveal(&mut self, hit: Hit) {
         let text = self.document.lines[hit.line].to_string();
         let cell = advance(0, &text[..hit.byte]);
         let index = self
