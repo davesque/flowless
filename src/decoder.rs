@@ -10,8 +10,8 @@ use crate::{
     highlight,
     pretty::{
         self,
-        Format,
         Settings,
+        Strategy,
     },
     syntax::{
         Source,
@@ -99,7 +99,7 @@ impl Decoder {
         pretty: bool,
         settings: Settings,
     ) -> io::Result<Option<DocumentUpdate>> {
-        if settings.format != Format::Jsonl || !pretty {
+        if settings.format.strategy() != Strategy::Records || !pretty {
             return self.view(input, pretty, settings);
         }
         if !self.pretty {
@@ -118,9 +118,9 @@ impl Decoder {
         self.offset += done;
         let from_line = self.line;
         let strip = self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_));
-        let mut formatted = pretty::records(&tail[..done], strip, settings.indent);
+        let mut formatted = settings.records(&tail[..done], strip);
         self.line += formatted.iter().filter(|&&b| b == b'\n').count();
-        formatted.extend(pretty::records(&tail[done..], strip, settings.indent));
+        formatted.extend(settings.records(&tail[done..], strip));
         let mut update = Self::new(self.mode)
             .with_syntax(self.syntax)
             .decode(&formatted)?;
@@ -358,6 +358,7 @@ fn ansi(bytes: &[u8], initial: Style) -> io::Result<Text<'static>> {
 mod tests {
     use super::*;
     use crate::pager::Pager;
+    use crate::pretty::Format;
 
     #[test]
     fn pretty_tables_handle_color_overrides_and_clear_maps_on_malformed_input() {

@@ -156,3 +156,20 @@ impl Settings {
 fn unbalanced(input: &[u8]) -> bool {
     input.iter().filter(|&&b| b == b'"').count() % 2 != 0
 }
+
+impl super::Context {
+    // A doubled CSV quote toggles twice. Only newlines outside a quoted
+    // field can separate pages, whether we seek forward or backward.
+    pub fn scan_table(mut self, data: &[u8], reverse: bool) -> (Self, Option<(usize, Self)>) {
+        let mut cut = None;
+        for n in 0..data.len() {
+            let i = if reverse { data.len() - 1 - n } else { n };
+            if data[i] == b'"' {
+                self.quoted = !self.quoted;
+            } else if data[i] == b'\n' && !self.quoted && (!reverse || i + 1 < data.len()) {
+                cut = Some((i + 1, self));
+            }
+        }
+        (self, cut)
+    }
+}

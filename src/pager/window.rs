@@ -173,15 +173,15 @@ impl Window {
             None
         };
         let is_table = table.is_some();
-        let formatted = match (self.cache.pretty, self.cache.kind) {
-            (true, Paging::Json) => pretty::fragment(&data, start.context, self.settings.indent),
-
-            (true, Paging::Records) => Some(pretty::records(
+        let formatted = if self.cache.pretty {
+            self.settings.render_page(
+                self.cache.kind,
                 &data,
+                start.context,
                 self.mode == ColorMode::Never || matches!(self.syntax, Syntax::Explicit(_)),
-                self.settings.indent,
-            )),
-            _ => None,
+            )
+        } else {
+            None
         };
         let syntax = if self.mode == ColorMode::Auto
             && (formatted.is_some() || self.cache.kind == Paging::Records)

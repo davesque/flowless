@@ -42,6 +42,7 @@ use pager::Pager;
 use pretty::{
     Format,
     Settings,
+    Strategy,
 };
 use ratatui::style::{
     Color,
@@ -157,8 +158,10 @@ impl Options {
     fn syntax(&self) -> Syntax {
         if let Some(language) = self.language {
             Syntax::Explicit(language)
-        } else if self.settings().format == Format::Jsonl && self.color_mode() == ColorMode::Auto {
-            Syntax::File(syntax::language("json").unwrap())
+        } else if self.settings().format.strategy() == Strategy::Records
+            && self.color_mode() == ColorMode::Auto
+        {
+            self.settings().format.syntax()
         } else if self.detect_syntax {
             Syntax::Detect
         } else if self.color_mode() == ColorMode::Auto
@@ -190,7 +193,7 @@ impl Options {
         if !self.pretty_enabled() {
             return self.copy(input, output);
         }
-        if settings.format == Format::Jsonl {
+        if settings.format.strategy() == Strategy::Records {
             let mut reader = BufReader::new(input);
             let mut line = Vec::new();
             while reader.read_until(b'\n', &mut line)? != 0 {
@@ -247,8 +250,7 @@ fn main() -> io::Result<()> {
             if !io::stdout().is_terminal() {
                 let settings = options.settings();
                 if options.pretty_enabled()
-                    && settings.format != Format::Jsonl
-                    && !settings.format.whole()
+                    && settings.supports_seek()
                     && !options.no_color
                     && file.metadata()?.is_file()
                     && file.metadata()?.len() > settings.limit()

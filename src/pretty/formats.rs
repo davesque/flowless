@@ -36,12 +36,30 @@ pub enum Paging {
     Table,
 }
 
+/// How a format can be processed when the input exceeds the in-memory limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strategy {
+    Whole,
+    Fragments,
+    Records,
+    Table,
+}
+
 impl Format {
-    pub fn paging(self, sample: &[u8]) -> Paging {
+    pub fn strategy(self) -> Strategy {
         match self {
-            Self::Csv | Self::Tsv => Paging::Table,
-            Self::Jsonl => Paging::Records,
-            Self::Json
+            Self::Json => Strategy::Fragments,
+            Self::Jsonl => Strategy::Records,
+            Self::Csv | Self::Tsv => Strategy::Table,
+            Self::Toml | Self::Yaml | Self::Xml => Strategy::Whole,
+        }
+    }
+
+    pub fn paging(self, sample: &[u8]) -> Paging {
+        match self.strategy() {
+            Strategy::Table => Paging::Table,
+            Strategy::Records => Paging::Records,
+            Strategy::Fragments
                 if matches!(
                     sample.iter().find(|b| !b.is_ascii_whitespace()),
                     Some(b'{' | b'[')
@@ -73,7 +91,7 @@ impl Format {
     }
 
     pub fn syntax(self) -> Syntax {
-        let token = if self == Self::Jsonl {
+        let token = if self.strategy() == Strategy::Records {
             "json"
         } else {
             self.label()
@@ -82,11 +100,11 @@ impl Format {
     }
 
     pub fn table(self) -> bool {
-        matches!(self, Self::Csv | Self::Tsv)
+        self.strategy() == Strategy::Table
     }
 
     pub fn whole(self) -> bool {
-        matches!(self, Self::Toml | Self::Yaml | Self::Xml)
+        self.strategy() == Strategy::Whole
     }
 }
 
@@ -114,116 +132,50 @@ impl Settings {
         }
     }
 
+    pub fn supports_seek(self) -> bool {
+        matches!(
+            self.format.strategy(),
+            Strategy::Table | Strategy::Fragments
+        )
+    }
+
+    pub fn records(self, input: &[u8], strip: bool) -> Vec<u8> {
+        super::json::records(input, strip, self.indent)
+    }
+
+    pub fn render_page(
+        self,
+        kind: Paging,
+        input: &[u8],
+        context: super::Context,
+        strip: bool,
+    ) -> Option<Vec<u8>> {
+        match kind {
+            Paging::Json => super::json::fragment(input, context, self.indent),
+            Paging::Records => Some(self.records(input, strip)),
+            // Tables produce mapped lines directly. Whole documents have no page renderer.
+            Paging::Table | Paging::Text => None,
+        }
+    }
+
     pub fn redirect_large(self, input: impl Read + Seek, output: impl Write) -> io::Result<()> {
-        if self.format.table() {
-            self.write_table(input, output).map(|_| ())
-        } else {
-            super::redirect(input, output, self.indent)
+        match self.format.strategy() {
+            Strategy::Table => self.write_table(input, output).map(|_| ()),
+            Strategy::Fragments => super::json::redirect(input, output, self.indent),
+            Strategy::Whole | Strategy::Records => Err(io::Error::other(
+                "format does not support seek-based output",
+            )),
         }
     }
 
     pub fn render(self, input: &[u8]) -> Option<Vec<u8>> {
-        match self.format {
-            Format::Json => super::json(input, self.indent),
-            Format::Jsonl => Some(super::records(input, false, self.indent)),
-            Format::Csv | Format::Tsv => self.table(input),
-            Format::Toml | Format::Yaml | Format::Xml => {
-                let source = std::str::from_utf8(input).ok()?;
-                let text = match self.format {
-                    Format::Toml => {
-                        let doc = taplo::parser::parse(source);
-                        if !doc.errors.is_empty() {
-                            return None;
-                        }
-                        let options = taplo::formatter::Options {
-                            indent_string: " ".repeat(self.indent),
-                            array_auto_collapse: false,
-                            ..Default::default()
-                        };
-                        taplo::formatter::format_syntax(doc.into_syntax(), options)
-                    }
-                    Format::Yaml => {
-                        let mut options = pretty_yaml::config::FormatOptions::default();
-                        options.layout.indent_width = self.indent;
-                        pretty_yaml::format_text(source, &options).ok()?
-                    }
-                    _ => xml(source, self.indent)?,
-                };
-                Some(text.into_bytes())
-            }
+        match self.format.strategy() {
+            Strategy::Fragments => super::json::json(input, self.indent),
+            Strategy::Records => Some(self.records(input, false)),
+            Strategy::Table => self.table(input),
+            Strategy::Whole => self.whole(input),
         }
     }
-}
-
-// Work from source ranges so entity references, namespace prefixes, quotes,
-// comments, and mixed text content survive without reserialization.
-fn xml(source: &str, indent: usize) -> Option<String> {
-    fn element(
-        node: roxmltree::Node<'_, '_>,
-        source: &str,
-        out: &mut String,
-        indent: usize,
-        depth: usize,
-    ) -> Option<()> {
-        if depth > 128 {
-            return None;
-        }
-        let range = node.range();
-        let original = &source[range.clone()];
-        let mut children = node.children().filter(|n| !n.is_text()).peekable();
-        if children.peek().is_none()
-            || node.attribute(("http://www.w3.org/XML/1998/namespace", "space")) == Some("preserve")
-            || node.children().any(|n| {
-                n.is_text()
-                    && !source[n.range()]
-                        .trim_matches([' ', '\t', '\r', '\n'])
-                        .is_empty()
-            })
-        {
-            out.push_str(original);
-            return Some(());
-        }
-        // Text ranges can omit adjacent CDATA delimiters. Keep each such
-        // parent intact, even if the CDATA contains only spaces.
-        let mut end = range.start;
-        for child in children.clone() {
-            if source[end..child.range().start].contains("<![CDATA[") {
-                out.push_str(original);
-                return Some(());
-            }
-            end = child.range().end;
-        }
-        if source[end..range.end].contains("<![CDATA[") {
-            out.push_str(original);
-            return Some(());
-        }
-        end = range.start;
-        for child in children {
-            if end == range.start {
-                out.push_str(source[range.start..child.range().start].trim_end());
-            }
-            out.push('\n');
-            out.extend(std::iter::repeat_n(' ', indent * (depth + 1)));
-            element(child, source, out, indent, depth + 1)?;
-            end = child.range().end;
-        }
-        out.push('\n');
-        out.extend(std::iter::repeat_n(' ', indent * depth));
-        out.push_str(source[end..range.end].trim_start());
-        Some(())
-    }
-    let doc = roxmltree::Document::parse(source).ok()?;
-    let root = doc.root_element();
-    let mut out = String::new();
-    let before = source[..root.range().start].trim_end();
-    if !before.is_empty() {
-        out.push_str(before);
-        out.push('\n');
-    }
-    element(root, source, &mut out, indent, 0)?;
-    out.push_str(source[root.range().end..].trim_end());
-    out.push('\n');
-    Some(out)
 }
 
 #[cfg(test)]
@@ -326,7 +278,14 @@ mod tests {
             );
         }
         let deep = format!("{}{}", "<r>".repeat(130), "</r>".repeat(130));
-        assert!(xml(&deep, 2).is_none());
+        assert!(
+            Settings {
+                format: Format::Xml,
+                indent: 2
+            }
+            .render(deep.as_bytes())
+            .is_none()
+        );
         let wide = format!("{},b\n{}", "z".repeat(4096), "1,2\n".repeat(80));
         assert!(
             Settings {
