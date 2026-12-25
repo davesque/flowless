@@ -264,6 +264,7 @@ const HELP: &[(&str, &str)] = &[
         "Left / Right",
         "Pan one table field or half a display column",
     ),
+    ("0 / $", "Pan to the start / end of visible lines"),
     ("S", "Toggle wrapping and reset horizontal position"),
     ("d / u", "Half a screen forward / back"),
     ("f / b", "Full screen forward / back"),

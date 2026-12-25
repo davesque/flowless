@@ -206,6 +206,42 @@ impl Pager {
             .find_map(|row| self.document.lines[row.source].source.column_starts())
     }
 
+    fn pan_to(&mut self, left: usize) {
+        let (column, inset) = self
+            .column_starts()
+            .filter(|_| left > 0)
+            .map_or((0, 0), |starts| {
+                let column = starts
+                    .partition_point(|&start| start <= left)
+                    .saturating_sub(1);
+                (column, left - starts[column])
+            });
+        self.left = left;
+        self.pan_column = column;
+        self.pan_inset = inset;
+    }
+
+    fn pan_to_end(&mut self) {
+        let width = usize::from(self.width);
+        // Wrapped continuations share one logical line. Measure each only once.
+        let mut previous = None;
+        let mut widest = if self.pinned_at(self.top) > 0 {
+            self.header.as_deref().map_or(0, layout::line_width)
+        } else {
+            0
+        };
+        for row in self.visible() {
+            if previous != Some(row.source) {
+                widest = widest.max(layout::line_width(&self.document.lines[row.source]));
+                previous = Some(row.source);
+            }
+        }
+        if widest > width {
+            self.set_chop(true);
+        }
+        self.pan_to(widest.saturating_sub(width));
+    }
+
     fn pan(&mut self, right: bool) {
         let width = usize::from(self.width);
         if !self.chop {
@@ -221,7 +257,12 @@ impl Pager {
 
         if let Some(starts) = self.column_starts() {
             let column = if right {
-                (self.pan_column + 1).min(starts.len() - 1)
+                if self.pan_column + 1 >= starts.len() {
+                    return;
+                }
+                self.pan_column + 1
+            } else if self.pan_inset > 0 {
+                self.pan_column
             } else {
                 self.pan_column.saturating_sub(1)
             };
@@ -287,6 +328,8 @@ impl Pager {
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
             KeyCode::Char('P') => self.pretty = !self.pretty,
             KeyCode::Char('S') => self.set_chop(!self.chop),
+            KeyCode::Char('0') => self.pan_to(0),
+            KeyCode::Char('$') => self.pan_to_end(),
             KeyCode::Right => self.pan(true),
             KeyCode::Left => self.pan(false),
             KeyCode::Char('q' | 'Q') | KeyCode::Esc => return false,

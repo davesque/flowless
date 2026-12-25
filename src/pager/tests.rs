@@ -1192,3 +1192,78 @@ fn history_and_match_positions_stay_bounded() {
     pager.search.shift(-102, 1);
     assert!(pager.search.current.is_none());
 }
+
+#[test]
+fn horizontal_edges_share_the_visible_range_across_columns() {
+    let mut pager = Pager::new(
+        Text::from("abcdefghij\nx\n12\na\t界12345\nnot visible and much wider"),
+        Some(2),
+    );
+    pager.set_chop(true);
+    let mut screen = Terminal::new(TestBackend::new(13, 3)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    press(&mut pager, '$');
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(pager.left, 5);
+    assert_eq!(frame.buffer[(0, 0)].symbol(), "f");
+    assert_eq!(frame.buffer[(12, 1)].symbol(), "5");
+    assert_eq!(pager.top, 0);
+    press(&mut pager, '0');
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(frame.buffer[(0, 0)].symbol(), "a");
+    assert_eq!(frame.buffer[(7, 1)].symbol(), "a");
+    assert_eq!(pager.left, 0);
+    assert!(pager.chop);
+}
+
+#[test]
+fn end_enters_chop_only_for_long_lines() {
+    let mut pager = Pager::new(Text::from("abcdefghij\nshort"), Some(1));
+    pager.layout(Rect::new(0, 0, 12, 4));
+    press(&mut pager, '$');
+    assert!(!pager.chop);
+    let area = Rect::new(0, 0, 6, 4);
+    pager.layout(area);
+    press(&mut pager, '$');
+    pager.layout(area);
+    assert!(pager.chop);
+    assert_eq!(pager.left, 4);
+    press(&mut pager, '0');
+    assert_eq!(pager.left, 0);
+}
+
+#[test]
+fn end_accounts_for_the_pinned_header_and_preserves_field_navigation() {
+    use crate::pretty::{
+        Format,
+        Settings,
+    };
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.set_chop(true);
+    pager.update(
+        Decoder::new(ColorMode::Never)
+            .view(
+                b"A,B,LongHeader\nx,y,z\nx,y,z\nx,y,z\nx,y,z\n",
+                true,
+                Settings {
+                    format: Format::Csv,
+                    indent: 2,
+                },
+            )
+            .unwrap()
+            .unwrap(),
+    );
+    let area = Rect::new(0, 0, 6, 5);
+    pager.layout(area);
+    press(&mut pager, 'j');
+    press(&mut pager, '$');
+    pager.layout(area);
+    assert_eq!(pager.left, 10);
+    pager.handle(KeyCode::Right.into());
+    assert_eq!(pager.left, 10);
+    pager.handle(KeyCode::Left.into());
+    assert_eq!(pager.left, 6);
+    press(&mut pager, '0');
+    pager.handle(KeyCode::Right.into());
+    assert_eq!(pager.left, 3);
+}

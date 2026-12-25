@@ -45,6 +45,7 @@ including wrapped continuations.
 | `E` / `Y` | Forward / back five rows, even past the file edges |
 | `h` / `l` | Back / forward one column |
 | Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a display column in other views |
+| `0` / `$` | Pan all columns to the start or the end of the widest visible line |
 | `S` | Toggle line wrapping and reset horizontal position |
 | `/` / `?` | Search forward / backward |
 | `n` / `N` | Repeat the search in the same / opposite direction |
