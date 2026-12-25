@@ -1,0 +1,234 @@
+use crate::{
+    decoder::ColorMode,
+    pretty::{
+        self,
+        Format,
+        Settings,
+        Strategy,
+    },
+    syntax::{
+        self,
+        Language,
+        Syntax,
+    },
+};
+use clap::Parser;
+use std::{
+    num::NonZeroU16,
+    path::PathBuf,
+};
+
+/// Read a file or piped text in continuous, top-to-bottom columns.
+#[derive(Parser)]
+#[command(
+    version,
+    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. P toggles pretty-printing. F follows new lines. Ctrl+C or Ctrl+X stops following. ? shows help. q quits."
+)]
+pub struct Options {
+    /// Fix the column count (default: fit columns to text and terminal size)
+    #[arg(short = 'n', visible_short_alias = 'c', long)]
+    pub columns: Option<NonZeroU16>,
+
+    /// Start with long lines clipped instead of wrapped
+    #[arg(short = 'S', long)]
+    pub chop_long_lines: bool,
+
+    /// Scroll backward until the first row reaches the bottom of the last column
+    #[arg(long)]
+    pub scroll_past_start: bool,
+
+    /// Scroll forward until the last row reaches the top of the first column
+    #[arg(long)]
+    pub scroll_past_end: bool,
+
+    /// Start at the end and follow new lines (also +F)
+    #[arg(short = 'F', long)]
+    pub follow: bool,
+
+    /// Pretty-print the input using its file extension (default for stdin: JSON)
+    #[arg(short = 'p', long, conflicts_with = "diff")]
+    pretty: bool,
+
+    /// Select a format and start in pretty mode
+    #[arg(long, value_enum, conflicts_with_all = ["diff","jsonl"])]
+    format: Option<Format>,
+
+    /// Spaces per indentation level or between table columns
+    #[arg(long, default_value_t=pretty::DEFAULT_INDENT, value_parser=clap::value_parser!(u8).range(1..=16))]
+    indent: u8,
+
+    /// Pretty-print each line as a separate JSON record (also .jsonl and .ndjson with -p)
+    #[arg(long, conflicts_with = "diff")]
+    jsonl: bool,
+
+    /// Highlight as a language by name or extension (e.g. rust, py, json)
+    #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG")]
+    language: Option<Language>,
+
+    /// Guess the language from the first line, including on stdin
+    #[arg(long, group = "color")]
+    detect_syntax: bool,
+
+    /// Show supported languages and file extensions
+    #[arg(long)]
+    pub list_languages: bool,
+
+    /// Keep input colors and skip automatic highlighting
+    #[arg(short = 'R', long, alias = "plain", group = "color")]
+    preserve_color: bool,
+
+    /// Replace input colors with Git patch highlighting, even without a Git header
+    #[arg(long, group = "color")]
+    diff: bool,
+
+    /// Remove input colors and disable highlighting
+    #[arg(long, group = "color")]
+    pub no_color: bool,
+
+    /// Input file (omit or use - for standard input)
+    pub file: Option<PathBuf>,
+}
+
+impl Options {
+    pub fn from_args() -> Self {
+        let mut positional = false;
+        Self::parse_from(std::env::args_os().map(|arg| {
+            positional |= arg == "--";
+            if !positional && arg == "+F" {
+                "--follow".into()
+            } else {
+                arg
+            }
+        }))
+    }
+
+    pub fn color_mode(&self) -> ColorMode {
+        if self.preserve_color {
+            ColorMode::Preserve
+        } else if self.diff {
+            ColorMode::Diff
+        } else if self.no_color {
+            ColorMode::Never
+        } else {
+            ColorMode::Auto
+        }
+    }
+
+    pub fn settings(&self) -> Settings {
+        let format = if self.jsonl {
+            Format::Jsonl
+        } else {
+            self.format
+                .unwrap_or_else(|| Format::detect(self.file.as_deref()))
+        };
+        Settings {
+            format,
+            indent: usize::from(self.indent),
+        }
+    }
+
+    pub fn pretty_enabled(&self) -> bool {
+        self.pretty || self.jsonl || self.format.is_some()
+    }
+
+    pub fn syntax(&self) -> Syntax {
+        if let Some(language) = self.language {
+            Syntax::Explicit(language)
+        } else if self.settings().format.strategy() == Strategy::Records
+            && self.color_mode() == ColorMode::Auto
+        {
+            self.settings().format.syntax()
+        } else if self.detect_syntax {
+            Syntax::Detect
+        } else if self.color_mode() == ColorMode::Auto
+            && let Some(path) = self.file.as_deref()
+            && path.as_os_str() != "-"
+        {
+            Syntax::file(path)
+        } else {
+            Syntax::Off
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::decoder::Decoder;
+    use ansi_to_tui::IntoText;
+
+    fn parse(input: &[u8], options: &Options) -> ratatui::text::Text<'static> {
+        let mut decoder = Decoder::new(options.color_mode()).with_syntax(options.syntax());
+        decoder.refresh(input).unwrap().unwrap().text.as_text()
+    }
+
+    #[test]
+    fn file_and_pipe_defaults_and_overrides() {
+        let code = b"fn main() {}\n";
+        let plain = code.into_text().unwrap();
+        let render = |args: &[&str]| parse(code, &Options::parse_from(args));
+        let rust = render(&["flowless", "main.rs"]);
+        assert_ne!(rust, plain);
+        assert_eq!(render(&["flowless"]), plain);
+        assert_eq!(render(&["flowless", "-"]), plain);
+        for name in ["events.jsonl", "events.ndjson", "--jsonl"] {
+            let options = Options::parse_from(["flowless", name]);
+            assert_eq!(options.settings().format, Format::Jsonl);
+            assert_eq!(options.syntax().resolve(b"").unwrap().name, "JSON");
+        }
+        assert_eq!(render(&["flowless", "-R", "main.rs"]), plain);
+        assert_eq!(render(&["flowless", "--no-color", "main.rs"]), plain);
+        assert_eq!(render(&["flowless", "--detect-syntax"]), rust);
+        assert_eq!(render(&["flowless", "-l", "rs"]), rust);
+        assert_eq!(render(&["flowless", "--language", "rust", "foo.py"]), rust);
+        let colored = b"\x1b[35mfn main() {}\x1b[m\n";
+        assert_eq!(
+            parse(colored, &Options::parse_from(["flowless", "main.rs"])),
+            colored.into_text().unwrap()
+        );
+        assert_eq!(
+            parse(colored, &Options::parse_from(["flowless", "-l", "rust"])),
+            rust
+        );
+    }
+
+    const PATCH: &str = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-fn old() {}\n+fn new() {}\n";
+
+    #[test]
+    fn preserve_color_keeps_git_colors_and_no_color_removes_them() {
+        let colored = format!("\x1b[31m{PATCH}\x1b[0m");
+        for flag in ["-R", "--preserve-color", "--plain", "--no-color"] {
+            let options = Options::parse_from(["flowless", flag]);
+            let text = parse(colored.as_bytes(), &options);
+            assert_eq!(text.lines[0].to_string(), "diff --git a/x.rs b/x.rs");
+            let fg = text.lines[0].spans[0].style.fg;
+            assert_eq!(
+                fg,
+                (!options.no_color).then_some(ratatui::style::Color::Red)
+            );
+        }
+    }
+
+    #[test]
+    fn patch_preserves_markers_after_split_header() {
+        let mut decoder = Decoder::new(ColorMode::Auto);
+        let bytes = PATCH.as_bytes();
+        decoder.refresh(&bytes[..7]).unwrap();
+        let update = decoder.refresh(bytes).unwrap().unwrap();
+        assert_eq!(update.from_line, 0);
+        assert_eq!(
+            update.text.as_text(),
+            parse(bytes, &Options::parse_from(["flowless", "--diff"]))
+        );
+    }
+
+    #[test]
+    fn patch_preserves_markers_and_replaces_input_colors() {
+        let options = Options::parse_from(["flowless", "--diff"]);
+        let colored = PATCH.replace("new", "\x1b[35mnew\x1b[0m");
+        let expected = parse(PATCH.as_bytes(), &options);
+        assert_eq!(parse(colored.as_bytes(), &options), expected);
+        assert_eq!(expected.lines[5].to_string(), "+fn new() {}");
+        assert!(expected.lines[5].spans[0].style.bg.is_some());
+    }
+}
