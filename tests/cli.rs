@@ -15,6 +15,7 @@ fn help_groups_options_and_explains_pager_defaults() {
         let help = String::from_utf8(output.stdout).unwrap();
         for expected in [
             "Display:",
+            "--panes <PANES>",
             "Pretty printing:",
             "Syntax highlighting:",
             "General:",
@@ -36,9 +37,11 @@ fn redirected_output_preserves_the_input_bytes() {
 }
 
 #[test]
-fn rejects_zero_columns() {
-    let output = run(&["--columns", "0"]);
-    assert_eq!(output.status.code(), Some(2));
+fn pane_count_and_legacy_aliases_require_a_positive_number() {
+    for flag in ["--panes", "-n", "--columns", "-c"] {
+        assert!(run(&[flag, "2", "Cargo.toml"]).status.success());
+        assert_eq!(run(&[flag, "0"]).status.code(), Some(2));
+    }
 }
 
 #[test]

@@ -29,13 +29,13 @@ const BROWSE: &[Section] = &[
         ],
     },
     Section {
-        title: "Display and columns",
+        title: "Display and panes",
         bindings: &[
             ("P", "Toggle pretty-printing"),
             ("S", "Toggle wrapping and reset pan"),
-            ("← / →", "Pan one field or half a column"),
+            ("← / →", "Pan one field or half a pane"),
             ("0 / $", "Start / end of visible lines"),
-            ("h / l", "Previous / next display column"),
+            ("h / l", "Previous / next pane"),
         ],
     },
     Section {

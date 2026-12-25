@@ -18,7 +18,7 @@ use std::{
     path::PathBuf,
 };
 
-/// Read a file or piped text in continuous, top-to-bottom columns.
+/// Read a file or piped text across side-by-side panes.
 #[derive(Parser)]
 #[command(
     version,
@@ -38,9 +38,15 @@ use std::{
   :h    Open full help              q     Quit"
 )]
 pub struct Options {
-    /// Set columns (default: auto-fit)
-    #[arg(short = 'n', visible_short_alias = 'c', long, help_heading = "Display")]
-    pub columns: Option<NonZeroU16>,
+    /// Set the pane count (default: auto-fit)
+    #[arg(
+        short = 'n',
+        short_alias = 'c',
+        alias = "columns",
+        long,
+        help_heading = "Display"
+    )]
+    pub panes: Option<NonZeroU16>,
 
     /// Start with long lines clipped instead of wrapped
     #[arg(short = 'S', long, help_heading = "Display")]
@@ -68,7 +74,7 @@ pub struct Options {
     #[arg(long, value_enum, help = "Pretty-print as the specified format\n", conflicts_with_all = ["diff", "jsonl"], help_heading = "Pretty printing")]
     format: Option<Format>,
 
-    /// Spaces per level or column gap (1–16)
+    /// Spaces per level or table column gap (1–16)
     #[arg(long, default_value_t=pretty::DEFAULT_INDENT, value_parser=clap::value_parser!(u8).range(1..=16), help_heading = "Pretty printing")]
     indent: u8,
 

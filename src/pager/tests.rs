@@ -32,16 +32,16 @@ fn press(pager: &mut Pager, key: char) -> bool {
 }
 
 #[test]
-fn row_steps_move_all_three_columns_in_lockstep() {
+fn row_steps_move_all_three_panes_in_lockstep() {
     let mut pager = numbered();
     let mut screen = Terminal::new(TestBackend::new(32, 11)).unwrap();
     for (key, offset) in [('g', 0), ('j', 1), ('e', 6), ('y', 1), ('k', 0)] {
         assert!(press(&mut pager, key));
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
-        for col in 0..3u16 {
+        for pane in 0..3u16 {
             for row in 0..10u16 {
-                let number = (1 + offset + col * 10 + row).to_string();
-                let x = col * 11;
+                let number = (1 + offset + pane * 10 + row).to_string();
+                let x = pane * 11;
                 let actual: String = (x..x + 3)
                     .map(|i| frame.buffer[(i, row)].symbol())
                     .collect();
@@ -103,23 +103,23 @@ fn resizing_preserves_the_first_visible_source_line() {
 }
 
 #[test]
-fn automatic_columns_fit_content_and_ignore_rare_outliers() {
+fn automatic_panes_fit_content_and_ignore_rare_outliers() {
     for (length, expected) in [(25, 4), (76, 3), (92, 2)] {
         let mut lines = vec![Line::from("x".repeat(length)); 99];
         lines.push(Line::from("x".repeat(500)));
         let mut pager = Pager::new(Text::from(lines), None);
         pager.layout(Rect::new(0, 0, 250, 21));
-        assert_eq!(pager.columns, expected);
+        assert_eq!(pager.panes, expected);
     }
 }
 
 #[test]
-fn automatic_columns_account_for_separators_and_resize() {
+fn automatic_panes_account_for_separators_and_resize() {
     let text = ("\x1b[32m".to_owned() + &"界".repeat(40) + "\x1b[0m\n").repeat(100);
     let mut pager = Pager::new(text.as_bytes().into_text().unwrap(), None);
     for (width, expected) in [(100, 1), (160, 1), (161, 2), (242, 3)] {
         pager.layout(Rect::new(0, 0, width, 11));
-        assert_eq!(pager.columns, expected);
+        assert_eq!(pager.panes, expected);
     }
     press(&mut pager, 'e');
     pager.layout(Rect::new(0, 0, 162, 11));
@@ -127,19 +127,19 @@ fn automatic_columns_account_for_separators_and_resize() {
 }
 
 #[test]
-fn short_input_avoids_empty_columns_unless_requested() {
+fn short_input_avoids_empty_panes_unless_requested() {
     let text = Text::from("first\nsecond");
     let area = Rect::new(0, 0, 300, 11);
     let mut auto = Pager::new(text.clone(), None);
     auto.layout(area);
-    assert_eq!(auto.columns, 1);
+    assert_eq!(auto.panes, 1);
     let mut fixed = Pager::new(text, Some(3));
     fixed.layout(area);
-    assert_eq!(fixed.columns, 3);
+    assert_eq!(fixed.panes, 3);
 }
 
 #[test]
-fn arrows_pan_all_columns_and_keep_styles() {
+fn arrows_pan_all_panes_and_keep_styles() {
     let text = "\x1b[31mabcdefghij\x1b[0m\n0123456789\nnext\nline"
         .as_bytes()
         .into_text()
@@ -356,7 +356,7 @@ fn scroll_limits_are_independent_of_home_and_end() {
 }
 
 #[test]
-fn scrolling_past_either_edge_keeps_one_real_row_across_three_columns() {
+fn scrolling_past_either_edge_keeps_one_real_row_across_three_panes() {
     let mut pager = numbered();
     pager.scroll_past_start = true;
     pager.scroll_past_end = true;
@@ -605,7 +605,7 @@ mod mouse {
     }
 
     #[test]
-    fn pinned_headers_and_rules_are_outside_selection_in_each_column() {
+    fn pinned_headers_and_rules_are_outside_selection_in_each_pane() {
         use crate::pretty::{
             Format,
             Settings,
@@ -765,7 +765,7 @@ mod mouse {
     }
 
     #[test]
-    fn reverse_drag_across_columns_highlights_and_copies_in_source_order() {
+    fn reverse_drag_across_panes_highlights_and_copies_in_source_order() {
         let mut pager = Pager::new(Text::from("ab界cde\n\nlast"), Some(2));
         let mut screen = Terminal::new(TestBackend::new(9, 3)).unwrap();
         screen.draw(|f| pager.draw(f)).unwrap();
@@ -1223,7 +1223,7 @@ fn history_and_match_positions_stay_bounded() {
 }
 
 #[test]
-fn horizontal_edges_share_the_visible_range_across_columns() {
+fn horizontal_edges_share_the_visible_range_across_panes() {
     let mut pager = Pager::new(
         Text::from("abcdefghij\nx\n12\na\t界12345\nnot visible and much wider"),
         Some(2),
@@ -1340,7 +1340,7 @@ fn help_groups_commands_and_reflows_on_resize() {
         if width >= 80 {
             for title in [
                 "Search",
-                "Display and columns",
+                "Display and panes",
                 "Prompt editing",
                 "Selection and copy",
                 "Follow",

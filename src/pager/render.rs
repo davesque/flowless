@@ -35,11 +35,11 @@ impl Pager {
         let overscrolled = self.top < 0 || self.top > self.end();
         let mut matches = Vec::new();
         let mut matched_line = None;
-        for col in 0..self.columns {
-            let x = area.x + col * self.width.saturating_add(1);
-            let first = self.top + col as isize * self.body_height() as isize;
+        for pane in 0..self.panes {
+            let x = area.x + pane * self.width.saturating_add(1);
+            let first = self.top + pane as isize * self.body_height() as isize;
             for y in 0..area.height - 1 {
-                if col > 0 {
+                if pane > 0 {
                     frame.render_widget("│".dark_gray(), Rect::new(x - 1, area.y + y, 1, 1));
                 }
                 let rect = Rect::new(x, area.y + y, self.width, 1);
@@ -92,6 +92,7 @@ impl Pager {
             return;
         }
         let visible = self.visible_range();
+        let unit = if self.panes == 1 { "pane" } else { "panes" };
         let status = Line::from(vec![
             if let Some(message) = &self.notice {
                 format!(" {message} ").black().on_cyan()
@@ -101,14 +102,14 @@ impl Pager {
                 Span::default()
             },
             if let Some(location) = &self.location {
-                format!("  {location}   {} cols   ", self.columns)
+                format!("  {location}   {} {unit}   ", self.panes)
             } else {
                 format!(
-                    "  {}–{} / {}   {} cols   ",
+                    "  {}–{} / {}   {} {unit}   ",
                     (visible.start + 1).min(visible.end),
                     visible.end,
                     self.rows.len(),
-                    self.columns
+                    self.panes
                 )
             }
             .white(),

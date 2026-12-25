@@ -101,10 +101,10 @@ impl Pager {
     pub(super) fn layout(&mut self, area: Rect) {
         let past_end = self.top > self.end();
         self.height = area.height.saturating_sub(1).max(1);
-        self.columns = self
+        self.panes = self
             .sizing
             .count(area.width, self.height, self.document.lines.len());
-        let width = area.width.saturating_sub(self.columns - 1) / self.columns;
+        let width = area.width.saturating_sub(self.panes - 1) / self.panes;
         if width != self.width {
             let top = self.top.max(0) as usize;
             let source = self.rows.get(top).map_or(0, |row| row.source);

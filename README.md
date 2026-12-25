@@ -1,8 +1,8 @@
 # Flowless
 
-Read one file or command across several terminal columns. Text flows down
-the left column and continues at the top of the next. Press `j` once and
-every column advances by one row.
+Read a file or command output in side-by-side panes. Text flows down
+the leftmost pane and continues at the top of the next. Press `j` once
+to advance every pane by one row.
 
 ## Try it
 
@@ -12,7 +12,7 @@ Use stable Rust, Cargo, and Make. Git patch highlighting is built in.
 make demo
 ```
 
-The demo shows 1,000 numbered lines in three columns. Press `q` to quit.
+The demo shows 1,000 numbered lines in three panes. Press `q` to quit.
 Run `make build` to build the executable, then try a file or a pipe.
 
 ```bash
@@ -27,13 +27,14 @@ git log -p -10 | ~/projects/flowless/target/debug/flowless -n 3
 git diff --cached | ~/projects/flowless/target/debug/flowless
 ```
 
-Flowless picks the column count automatically. It measures nonempty lines
+Flowless picks the pane count automatically. It measures nonempty lines
 and targets the width that fits 90% of them, within a range of 60 to 100
-terminal cells. It accounts for dividers, avoids empty columns on short
+terminal cells. It accounts for dividers, avoids empty panes on short
 inputs, and adjusts when you resize the terminal.
 
-Use `-n 3` or `--columns 3` to request three columns instead. Long lines
-wrap to the column width. For small inputs the status bar counts display rows,
+Use `-n 3` or `--panes 3` to request three panes. The older `--columns`
+and `-c` options still work. Long lines wrap to the pane width.
+For small inputs the status bar counts display rows,
 including wrapped continuations.
 
 | Keys | Movement |
@@ -43,9 +44,9 @@ including wrapped continuations.
 | `e` / `y` | Forward / back five rows |
 | `J` / `K` | Forward / back one row, even past the file edges |
 | `E` / `Y` | Forward / back five rows, even past the file edges |
-| `h` / `l` | Back / forward one column |
-| Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a display column in other views |
-| `0` / `$` | Pan all columns to the start or the end of the widest visible line |
+| `h` / `l` | Back / forward one pane |
+| Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a pane in other views |
+| `0` / `$` | Pan all panes to the start or the end of the widest visible line |
 | `S` | Toggle line wrapping and reset horizontal position |
 | `/` / `?` | Search forward / backward |
 | `n` / `N` | Repeat the search in the same / opposite direction |
@@ -90,13 +91,13 @@ an oversized line.
 
 Drag with the left mouse button to highlight code without changing your
 clipboard. Partial lines highlight just the selected characters. Select a
-whole line to extend the highlight to the edge of the column. Highlights
+whole line to extend the highlight to the edge of the pane. Highlights
 stay with the text as you scroll. Left-click to clear them.
 
 Right-click the highlight and choose **Copy**, or press `c` directly.
 Press Esc or click outside the menu to dismiss it. Only the text you drag
-over gets copied, in column order. Copies keep tabs and original line breaks
-and omit soft wraps, column dividers, colors, and `~` markers.
+over gets copied, in pane order. Copies keep tabs and original line breaks
+and omit soft wraps, pane dividers, colors, and `~` markers.
 
 In pretty-printed CSV and TSV tables, Copy uses the original delimiters
 and line breaks. Select a complete field to include its surrounding quotes,
@@ -123,9 +124,9 @@ flowless --scroll-past-start --scroll-past-end src/main.rs
 ```
 
 With `--scroll-past-start`, press `g` then `b` to put the first row at the
-bottom of the last column.
+bottom of the last pane.
 With `--scroll-past-end`, press `G` then `f` to put the last row at the top
-of the first column. A `~` marks each row outside the file as you scroll
+of the first pane. A `~` marks each row outside the file as you scroll
 past either edge.
 
 Use `j` and `k` to adjust the position one display row at a time. The
@@ -140,7 +141,7 @@ tail -f server.log | flowless --follow
 ```
 
 Press `F` while reading to follow the latest output. You can also start
-with `+F`. The green FOLLOW indicator stays on as the last column fills.
+with `+F`. The green FOLLOW indicator stays on as the last pane fills.
 Press Ctrl+C to pause, scroll back, then press `F` to catch up.
 
 Flowless follows the open file, including when it shrinks. For logs
@@ -150,7 +151,7 @@ in memory until you quit.
 
 ## Long lines
 
-Press Right to inspect a long line without wrapping. All columns share
+Press Right to inspect a long line without wrapping. All panes share
 the same horizontal position. Press `S` to return to wrapped text.
 Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 
@@ -159,7 +160,7 @@ Start with wrapping off using `flowless -S` or `flowless --chop-long-lines`.
 Use `-p` or `--pretty` to format a file by extension. Press `P` to switch
 between the formatted view and the original text. Flowless uses two spaces
 per indentation level. For tables, the same setting controls the minimum
-gap between columns. Use `--indent N` to choose 1 to 16 spaces.
+gap between table columns. Use `--indent N` to choose 1 to 16 spaces.
 
 ```bash
 flowless -p Cargo.toml
@@ -193,7 +194,7 @@ negative values, and scientific notation. Empty cells do not affect
 alignment. Mixed columns and zero-padded IDs stay left-aligned.
 
 When the header scrolls out of view, a copy stays at the top of each
-display column above a thin gray line. The pinned labels move with the
+pane above a thin gray line. The pinned labels move with the
 table as you pan left or right. Neither the copy nor the separator is
 selectable. Press `g` to return to the original header and select its text.
 
@@ -216,7 +217,7 @@ Flowless pages through large files in a moving window. The threshold is
 256 KiB for most files. TOML, YAML, and XML use a whole-document formatter
 up to 2 MiB. Larger files in those formats open in their original layout.
 The status bar shows the byte range of the block containing the top row
-and the total input size. Automatic column widths use a local sample.
+and the total input size. Automatic pane widths use a local sample.
 A selection clears when one of its endpoints leaves the cache.
 
 Large JSON documents starting with `{` or `[` are formatted as you browse.
@@ -319,7 +320,7 @@ Timings end when the pseudo-terminal receives the frame. They exclude
 painting by your terminal emulator.
 
 The benchmark opens a generated Rust patch in a 240 × 60 terminal and
-resizes it to 180 columns and back. To compare with an installed version,
+resizes it to 180 terminal columns and back. To compare with an installed version,
 run both commands on the same machine under similar load.
 
 ```sh

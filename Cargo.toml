@@ -2,7 +2,7 @@
 name = "flowless"
 version = "0.1.0"
 edition = "2024"
-description = "Read files and Git patches in continuous terminal columns"
+description = "Read files and Git patches in side-by-side panes"
 publish = false
 
 [dependencies]

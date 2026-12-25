@@ -72,7 +72,7 @@ fn main() -> io::Result<()> {
 fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input) -> io::Result<()> {
     let mut pager = Pager::new(
         ratatui::text::Text::default(),
-        options.columns.map(NonZeroU16::get),
+        options.panes.map(NonZeroU16::get),
     );
     pager.set_chop(options.chop_long_lines);
     pager.following = options.follow;

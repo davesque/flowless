@@ -112,7 +112,7 @@ impl Pager {
         }
     }
 
-    // Only complete source lines get a background across the column padding.
+    // Only complete source lines get a background across the pane padding.
     pub(super) fn highlight(&self, row: &layout::Row) -> Range<u16> {
         let Some(selection) = self.selection.filter(|s| s.highlights(row.source)) else {
             return 0..0;
@@ -137,13 +137,13 @@ impl Pager {
 
     fn hit(&self, event: MouseEvent) -> Option<(&layout::Row, u16)> {
         let stride = self.width as usize + 1;
-        let col = event.column as usize / stride;
+        let pane = event.column as usize / stride;
         let x = event.column as usize % stride;
-        if col >= self.columns as usize || x >= self.width as usize || event.row >= self.height {
+        if pane >= self.panes as usize || x >= self.width as usize || event.row >= self.height {
             return None;
         }
         let y = event.row.checked_sub(self.pinned_at(self.top))?;
-        let index = self.top + col as isize * self.body_height() as isize + y as isize;
+        let index = self.top + pane as isize * self.body_height() as isize + y as isize;
         let row = self.rows.get(usize::try_from(index).ok()?)?;
         Some((row, x as u16))
     }

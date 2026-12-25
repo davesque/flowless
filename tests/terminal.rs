@@ -158,9 +158,9 @@ fn keys_and_resize_reflow_the_screen() {
         writeln!(file, "row{n:03}").unwrap();
     }
     let mut term = Terminal::start(flowless().arg(file.path()));
-    term.expect("1–8 / 100   1 cols");
+    term.expect("1–8 / 100   1 pane");
     term.resize(200);
-    term.expect("1–24 / 100   3 cols");
+    term.expect("1–24 / 100   3 panes");
     term.key(b'K');
     term.expect("1–23 / 100");
     assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
@@ -169,7 +169,7 @@ fn keys_and_resize_reflow_the_screen() {
     term.key(b'E');
     term.expect("82–100 / 100");
     term.resize(130);
-    term.expect("82–97 / 100   2 cols");
+    term.expect("82–97 / 100   2 panes");
     term.quit();
 }
 
@@ -226,7 +226,7 @@ fn file_syntax_and_color_overrides_render_in_the_terminal() {
         assert!(screen.contents().contains("fn main() {}"));
         assert_eq!(
             screen.contents().lines().last().unwrap().trim(),
-            "1–1 / 1   1 cols   :h help"
+            "1–1 / 1   1 pane   :h help"
         );
         assert_eq!(
             screen.cell(0, 3).unwrap().fgcolor() != Color::Default,
@@ -613,7 +613,7 @@ fn pretty_csv_and_tsv_share_header_and_body_colors() {
 }
 
 #[test]
-fn wide_tables_keep_columns_aligned_across_both_halves_of_the_screen() {
+fn wide_tables_keep_columns_aligned_across_both_panes() {
     let mut file = NamedTempFile::with_suffix(".csv").unwrap();
     writeln!(file, "Row,Seconds,Marker,Notes").unwrap();
     let tail = "x".repeat(600);
@@ -622,10 +622,10 @@ fn wide_tables_keep_columns_aligned_across_both_halves_of_the_screen() {
         writeln!(file, "{n},{seconds},MARK,{tail}").unwrap();
     }
     let mut term = Terminal::sized(flowless().arg("-p").arg(file.path()), 86, 223);
-    term.expect("2 cols");
+    term.expect("2 panes");
     let screen = term.parser.screen();
-    // Columns start at x=0 and x=112. Even the header, in the first
-    // 8 KiB page, must reflow to accommodate row 110 in the second column.
+    // Panes start at x=0 and x=112. Even the header, in the first
+    // 8 KiB page, must reflow to accommodate row 110 in the second pane.
     for row in 0..85 {
         for left in [0, 112] {
             assert_eq!(

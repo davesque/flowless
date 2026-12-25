@@ -33,7 +33,7 @@ pub struct Pager {
     document: crate::document::Lines,
     header: Option<std::sync::Arc<ratatui::text::Line<'static>>>,
     sizing: Sizing,
-    columns: u16,
+    panes: u16,
     height: u16,
     width: u16,
     // Negative positions leave space before the first display row.
@@ -63,14 +63,14 @@ pub struct Pager {
 }
 
 impl Pager {
-    pub fn new(document: Text<'static>, requested: Option<u16>) -> Self {
+    pub fn new(document: Text<'static>, requested_panes: Option<u16>) -> Self {
         let document = document.into();
         Self {
-            sizing: requested.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
+            sizing: requested_panes.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
             document,
 
             header: None,
-            columns: 1,
+            panes: 1,
             height: 1,
             width: 0,
             top: 0,
@@ -152,7 +152,7 @@ impl Pager {
     }
 
     fn capacity(&self) -> isize {
-        self.columns as isize * self.body_height() as isize
+        self.panes as isize * self.body_height() as isize
     }
 
     // The file window keeps one screen available for backward movement.
@@ -173,9 +173,9 @@ impl Pager {
 
     // G and follow mode always use the last full screen.
     fn end(&self) -> isize {
-        let columns = self.columns as isize;
-        let unpinned = self.rows.len() as isize - columns * self.height as isize;
-        let reserved = self.pinned_at(unpinned) as isize * columns;
+        let panes = self.panes as isize;
+        let unpinned = self.rows.len() as isize - panes * self.height as isize;
+        let reserved = self.pinned_at(unpinned) as isize * panes;
         (unpinned + reserved).max(0)
     }
 
