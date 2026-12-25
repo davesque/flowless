@@ -11,11 +11,13 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Field {
     pub shown: Range<usize>,
     pub raw: Range<usize>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub struct TableRow {
     pub header: bool,
     pub(super) source: Arc<str>,

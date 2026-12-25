@@ -9,11 +9,13 @@ use super::{
     Format,
     Settings,
 };
-use layout::cells;
-use ratatui::text::{
-    Line,
-    Text,
+use crate::document::{
+    Document,
+    DocumentLine,
+    SourceMap,
 };
+use layout::cells;
+use ratatui::text::Line;
 use render::style;
 use row::Field;
 pub use row::TableRow;
@@ -68,7 +70,7 @@ impl Settings {
         first: bool,
         color: bool,
         layout: &mut TableLayout,
-    ) -> Option<(Text<'static>, Vec<TableRow>)> {
+    ) -> Option<Document> {
         if unbalanced(input) {
             return None;
         }
@@ -80,8 +82,7 @@ impl Settings {
         let mut source = std::str::from_utf8(input)
             .ok()?
             .trim_start_matches('\u{feff}');
-        let mut text = Text::default();
-        let mut rows = Vec::new();
+        let mut text = Document::default();
         let header_style = style(true, color, "");
         if first {
             candidate.labels = None;
@@ -97,7 +98,7 @@ impl Settings {
         }
         for record in table.reader.from_reader(input).records() {
             let record = record.ok()?;
-            let header = table.header && rows.is_empty();
+            let header = table.header && text.lines.is_empty();
             let mut line = Line::default();
             let mut fields = Vec::with_capacity(record.len());
             let mut column = 0;
@@ -135,17 +136,20 @@ impl Settings {
                 return None;
             }
             let next = rest.trim_start_matches(['\r', '\n']);
-            rows.push(TableRow {
+            let row = TableRow {
                 header,
                 source: Arc::from(&source[..source.len() - next.len()]),
                 record,
                 fields,
-            });
+            };
             source = next;
-            text.lines.push(line);
+            text.lines.push(DocumentLine {
+                content: line,
+                source: SourceMap::Table(Box::new(row)),
+            });
         }
         *layout = candidate;
-        Some((text, rows))
+        Some(text)
     }
 }
 

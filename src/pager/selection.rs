@@ -40,8 +40,8 @@ impl Selection {
     pub(super) fn relocate(
         &mut self,
         index: usize,
-        old: &crate::pretty::TableRow,
-        new: &crate::pretty::TableRow,
+        old: &crate::document::SourceMap,
+        new: &crate::document::SourceMap,
     ) {
         for point in [&mut self.anchor, &mut self.head] {
             if point.line == index {
@@ -78,16 +78,11 @@ impl Selection {
         let first = self.anchor.min(self.head).line;
         for line in first..=self.last_line() {
             if line > first {
-                let ending = pager
-                    .table
-                    .get(line - 1)
-                    .and_then(Option::as_ref)
-                    .map_or("\n", |row| row.ending());
-                text.push_str(ending);
+                text.push_str(pager.document.lines[line - 1].source.ending());
             }
             let cells = self.cells(line);
-            if let Some(Some(row)) = pager.table.get(line) {
-                text.push_str(row.selected(cells));
+            if let Some(raw) = pager.document.lines[line].source.selected(cells.clone()) {
+                text.push_str(raw);
                 continue;
             }
             for glyph in layout::glyphs(&pager.document.lines[line]) {

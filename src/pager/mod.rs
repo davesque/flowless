@@ -27,8 +27,7 @@ use ratatui::{
 use crate::decoder::DocumentUpdate;
 
 pub struct Pager {
-    document: Text<'static>,
-    table: std::collections::VecDeque<Option<crate::pretty::TableRow>>,
+    document: crate::document::Document,
     header: Option<std::sync::Arc<ratatui::text::Line<'static>>>,
     sizing: Sizing,
     columns: u16,
@@ -56,10 +55,11 @@ pub struct Pager {
 
 impl Pager {
     pub fn new(document: Text<'static>, requested: Option<u16>) -> Self {
+        let document = document.into();
         Self {
             sizing: requested.map_or_else(|| Sizing::auto(&document), Sizing::Fixed),
             document,
-            table: Default::default(),
+
             header: None,
             columns: 1,
             height: 1,
@@ -94,38 +94,19 @@ impl Pager {
         }
         if start == 0 {
             self.header = update
-                .table
+                .text
+                .lines
                 .first()
-                .filter(|row| row.header)
-                .map(|_| std::sync::Arc::new(update.text.lines[0].clone()));
+                .filter(|line| line.source.header() == Some(true))
+                .map(|line| std::sync::Arc::new(line.content.clone()));
         }
-        self.table.truncate(start);
         self.document.lines.truncate(start);
-        self.map_table(update.table, update.text.lines.len(), false);
         self.document.lines.extend(update.text.lines);
         if start == 0 && matches!(self.sizing, Sizing::Auto { .. }) {
             self.sizing = Sizing::auto(&self.document);
         }
         if self.width > 0 {
             self.reflow(start);
-        }
-    }
-
-    // Pages can independently fall back to raw text. Keep source maps
-    // indexed by logical line, including gaps for those unformatted pages.
-    fn map_table(&mut self, rows: Vec<crate::pretty::TableRow>, count: usize, front: bool) {
-        if rows.is_empty() && self.table.is_empty() {
-            return;
-        }
-        self.table.resize_with(self.document.lines.len(), || None);
-        let missing = count - rows.len();
-        let rows = rows.into_iter().map(Some).chain((0..missing).map(|_| None));
-        if front {
-            for row in rows.rev() {
-                self.table.push_front(row);
-            }
-        } else {
-            self.table.extend(rows);
         }
     }
 
@@ -136,8 +117,8 @@ impl Pager {
             return 0;
         }
         let source = self.rows[(top.max(0) as usize).min(self.rows.len() - 1)].source;
-        match self.table.get(source) {
-            Some(Some(row)) if !row.header => (self.height - 1).min(2),
+        match self.document.lines[source].source.header() {
+            Some(false) => (self.height - 1).min(2),
             _ => 0,
         }
     }

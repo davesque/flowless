@@ -1,6 +1,7 @@
 use super::*;
 use crate::pager::KeyCode;
 use crate::pretty::Format;
+use ratatui::text::Text;
 use std::io::Write;
 use tempfile::tempfile;
 
@@ -590,9 +591,9 @@ fn table_maps_follow_page_boundaries_eviction_and_prepend() {
     assert!(window.pages.front().unwrap().start.offset > 0);
     pager.top = 0;
     page(&mut window, &mut pager);
-    assert_eq!(pager.table.len(), pager.document.lines.len());
-    for (map, line) in pager.table.iter().zip(&pager.document.lines) {
-        assert_eq!(map.as_ref().unwrap().selected(0..5), &line.to_string()[..5]);
+
+    for line in &pager.document.lines {
+        assert_eq!(line.source.selected(0..5).unwrap(), &line.to_string()[..5]);
     }
 }
 
@@ -693,10 +694,10 @@ fn table_layout_changes_preserve_records_and_raw_toggle() {
         pager.pretty = true;
         pager.set_chop(true);
         page(&mut window, &mut pager);
-        let original = pager.table[0]
-            .as_ref()
-            .unwrap()
+        let original = pager.document.lines[0]
+            .source
             .selected(0..usize::MAX)
+            .unwrap()
             .to_owned();
         assert!(original.contains("\"line one\nsecond \"\"line\"\"\""));
         while window.pages.back().unwrap().end.offset < window.len {
@@ -704,9 +705,12 @@ fn table_layout_changes_preserve_records_and_raw_toggle() {
                 .load(window.pages.back().unwrap().end, false, &mut pager)
                 .unwrap();
         }
-        assert_eq!(pager.table.len(), 500);
+        assert_eq!(pager.document.lines.len(), 500);
         assert_eq!(
-            pager.table[0].as_ref().unwrap().selected(0..usize::MAX),
+            pager.document.lines[0]
+                .source
+                .selected(0..usize::MAX)
+                .unwrap(),
             original
         );
         assert_eq!(
@@ -715,7 +719,13 @@ fn table_layout_changes_preserve_records_and_raw_toggle() {
         );
         pager.pretty = false;
         page(&mut window, &mut pager);
-        assert!(pager.table.is_empty());
+        assert!(
+            pager
+                .document
+                .lines
+                .iter()
+                .all(|l| l.source.header().is_none())
+        );
         assert!(pager.document.lines[0].to_string().contains("\"line one"));
     }
 }

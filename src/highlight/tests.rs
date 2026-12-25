@@ -43,9 +43,9 @@ fn patch_stream_matches_one_read_across_color_unicode_and_crlf_boundaries() {
             let update = decoder.refresh(&data[..end]).unwrap().unwrap();
             assert!(update.from_line <= text.lines.len());
             text.lines.truncate(update.from_line);
-            text.lines.extend(update.text.lines);
+            text.lines.extend(update.text.as_text().lines);
         }
-        assert_eq!(text, expected);
+        assert_eq!(text, expected.as_text());
     }
 }
 

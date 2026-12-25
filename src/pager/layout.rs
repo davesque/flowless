@@ -5,7 +5,6 @@ use ratatui::{
     text::{
         Line,
         Span,
-        Text,
     },
 };
 use unicode_segmentation::UnicodeSegmentation;
@@ -17,13 +16,13 @@ pub(super) enum Sizing {
 }
 
 impl Sizing {
-    pub(super) fn auto(document: &Text<'_>) -> Self {
+    pub(super) fn auto(document: &crate::document::Document) -> Self {
         // Ignore blank lines and occasional outliers. Measure terminal cells,
         // so syntax colors cost nothing and wide characters count twice.
         let mut widths: Vec<_> = document
             .lines
             .iter()
-            .map(line_width)
+            .map(|line| line_width(line))
             .filter(|&n| n > 0)
             .collect();
         let index = (widths.len() * 9).div_ceil(10).saturating_sub(1);

@@ -17,14 +17,17 @@ fn csv() -> Settings {
 fn table_layout_ignores_empty_values_and_rejects_incompatible_pages() {
     let mut layout = TableLayout::default();
     let settings = csv();
-    let (_, rows) = settings
+    let rows = settings
         .table_view(b"qty,id\n,x\n", true, false, &mut layout)
         .unwrap();
-    let (text, next) = settings
+    let next = settings
         .table_view(b"3,x\n", false, false, &mut layout)
         .unwrap();
-    assert_eq!(text.to_string(), "  3  x");
-    assert_eq!(rows[1].relocate(&next[0], 100), 100);
+    assert_eq!(next.as_text().to_string(), "  3  x");
+    assert_eq!(
+        rows.lines[1].source.relocate(&next.lines[0].source, 100),
+        100
+    );
     let revision = layout.revision;
     for bad in ["a,b,c\n".to_string(), format!("{},x\n", "z".repeat(1024))] {
         assert!(
@@ -34,10 +37,10 @@ fn table_layout_ignores_empty_values_and_rejects_incompatible_pages() {
         );
         assert_eq!(layout.revision, revision);
     }
-    let (text, _) = settings
+    let text = settings
         .table_view(b"4,x\n", false, false, &mut layout)
         .unwrap();
-    assert_eq!(text.to_string(), "  4  x");
+    assert_eq!(text.as_text().to_string(), "  4  x");
 }
 
 #[test]
@@ -71,7 +74,7 @@ fn csv_and_tsv_share_styles_and_do_not_color_the_first_row_of_every_page() {
             format,
             ..Default::default()
         };
-        let (text, _) = settings
+        let text = settings
             .table_view(data.as_bytes(), true, true, &mut TableLayout::default())
             .unwrap();
         assert_eq!(text.lines[0].spans[0].style.fg, Some(Color::Cyan));
@@ -86,8 +89,11 @@ fn csv_and_tsv_share_styles_and_do_not_color_the_first_row_of_every_page() {
             assert_eq!(row.spans[1].style, Style::default());
             assert_eq!(row.spans[2].style.fg, Some(Color::Blue));
         }
-        assert_eq!(text, *expected.get_or_insert_with(|| text.clone()));
-        let (later, _) = settings
+        assert_eq!(
+            text.as_text(),
+            *expected.get_or_insert_with(|| text.as_text())
+        );
+        let later = settings
             .table_view(data.as_bytes(), false, true, &mut TableLayout::default())
             .unwrap();
         assert_eq!(later.lines[0].spans[0].style, Style::default());
@@ -97,9 +103,17 @@ fn csv_and_tsv_share_styles_and_do_not_color_the_first_row_of_every_page() {
 #[test]
 fn selection_maps_full_fields_partial_glyphs_and_escapes_to_source() {
     let data = "\u{feff}key,value,flag\r\n界,\"a\"\"b\r\nc\td\",\r\n,plain,x";
-    let (text, rows) = csv()
+    let text = csv()
         .table_view(data.as_bytes(), true, false, &mut TableLayout::default())
         .unwrap();
+    let rows: Vec<_> = text
+        .lines
+        .iter()
+        .map(|line| match &line.source {
+            SourceMap::Table(row) => row,
+            _ => panic!(),
+        })
+        .collect();
     assert_eq!(rows[0].selected(0..usize::MAX), "key,value,flag");
     assert_eq!(rows[1].ending(), "\r\n");
     assert_eq!(rows[1].selected(0..2), "界");

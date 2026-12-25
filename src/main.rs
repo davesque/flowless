@@ -1,5 +1,6 @@
 mod clipboard;
 mod decoder;
+mod document;
 mod highlight;
 mod input;
 mod pager;
@@ -421,7 +422,7 @@ mod tests {
 
     fn parse(input: &[u8], options: &Options) -> ratatui::text::Text<'static> {
         let mut decoder = Decoder::new(options.color_mode()).with_syntax(options.syntax());
-        decoder.refresh(input).unwrap().unwrap().text
+        decoder.refresh(input).unwrap().unwrap().text.as_text()
     }
 
     #[test]
@@ -479,7 +480,7 @@ mod tests {
         let update = decoder.refresh(bytes).unwrap().unwrap();
         assert_eq!(update.from_line, 0);
         assert_eq!(
-            update.text,
+            update.text.as_text(),
             parse(bytes, &Options::parse_from(["flowless", "--diff"]))
         );
     }

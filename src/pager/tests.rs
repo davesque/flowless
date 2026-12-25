@@ -23,8 +23,7 @@ fn numbered() -> Pager {
 fn update(from_line: usize, text: &'static str) -> DocumentUpdate {
     DocumentUpdate {
         from_line,
-        text: text.into(),
-        ..Default::default()
+        text: Text::from(text).into(),
     }
 }
 
@@ -284,7 +283,11 @@ fn split_input_matches_one_pass_at_every_byte() {
                 assert!(update.from_line <= pager.document.lines.len());
                 pager.update(update);
             }
-            assert_eq!(pager.document, expected, "mode {mode:?}, chunk size {size}");
+            assert_eq!(
+                pager.document.as_text(),
+                expected,
+                "mode {mode:?}, chunk size {size}"
+            );
         }
     }
 }
@@ -479,8 +482,7 @@ fn tab_stops_span_colors_and_wide_glyphs_before_wrapping() {
     let text = "界\x1b[31m\tR\t\tX".as_bytes().into_text().unwrap();
     pager.update(DocumentUpdate {
         from_line: 0,
-        text,
-        ..Default::default()
+        text: text.into(),
     });
     let rows: Vec<_> = pager.visible().map(|row| row.line.to_string()).collect();
     assert_eq!(rows, ["界  ", "R   ", "    ", "X"]);
@@ -563,7 +565,13 @@ mod mouse {
                     .unwrap()
                     .unwrap(),
             );
-            assert!(pager.table.is_empty());
+            assert!(
+                pager
+                    .document
+                    .lines
+                    .iter()
+                    .all(|l| l.source.header().is_none())
+            );
         }
     }
 
@@ -933,7 +941,7 @@ fn deferred_syntax_matches_full_decode_after_resize_jumps_and_truncation() {
     std::fs::write(file.path(), "fn new() {}\n").unwrap();
     doc.poll(true).unwrap();
     doc.refresh(&mut pager, area).unwrap();
-    assert_eq!(pager.document.to_string(), "fn new() {}");
+    assert_eq!(pager.document.as_text().to_string(), "fn new() {}");
     file.as_file().set_len(0).unwrap();
     doc.poll(true).unwrap();
     assert!(doc.refresh(&mut pager, area).unwrap());

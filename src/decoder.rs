@@ -53,8 +53,7 @@ impl ColorMode {
 #[derive(Default)]
 pub struct DocumentUpdate {
     pub from_line: usize,
-    pub text: Text<'static>,
-    pub table: Vec<pretty::TableRow>,
+    pub text: crate::document::Document,
 }
 
 #[derive(Default)]
@@ -180,7 +179,7 @@ impl Decoder {
             source
         };
         if settings.format.table() && !source.contains(&0x1b) {
-            let Some((mut text, table)) =
+            let Some(mut text) =
                 settings.table_view(source, first, self.mode == ColorMode::Auto, layout)
             else {
                 return Ok(None);
@@ -188,14 +187,10 @@ impl Decoder {
             if let Syntax::Explicit(language) = self.syntax {
                 let mut source = Source::new(language);
                 for line in &mut text.lines {
-                    *line = source.line(&line.to_string());
+                    line.content = source.line(&line.to_string());
                 }
             }
-            return Ok(Some(DocumentUpdate {
-                from_line: 0,
-                text,
-                table,
-            }));
+            return Ok(Some(DocumentUpdate { from_line: 0, text }));
         }
         let Some(rendered) = settings.render(source) else {
             return Ok(None);
@@ -293,8 +288,7 @@ impl Decoder {
             self.line = from_line + text.lines.len() - usize::from(!partial.is_empty());
             return Ok(DocumentUpdate {
                 from_line,
-                text,
-                ..Default::default()
+                text: text.into(),
             });
         }
         let mut text = self.parse_lines(complete, true)?;
@@ -304,8 +298,7 @@ impl Decoder {
         }
         Ok(DocumentUpdate {
             from_line,
-            text,
-            ..Default::default()
+            text: text.into(),
         })
     }
 
@@ -379,15 +372,24 @@ mod tests {
         ] {
             let mut decoder = Decoder::default().with_syntax(syntax);
             let update = decoder.view(input, true, settings).unwrap().unwrap();
-            assert_eq!(update.table[1].selected(0..usize::MAX), "foo,1");
+            assert_eq!(
+                update.text.lines[1].source.selected(0..usize::MAX).unwrap(),
+                "foo,1"
+            );
             assert_eq!(update.text.lines[1].to_string(), "foo     1");
             let invalid = decoder
                 .view(b"a,b\n1,2,3", true, settings)
                 .unwrap()
                 .unwrap();
-            assert!(invalid.table.is_empty());
+            assert!(
+                invalid
+                    .text
+                    .lines
+                    .iter()
+                    .all(|l| l.source.header().is_none())
+            );
             assert!(!decoder.formatted);
-            assert_eq!(invalid.text.to_string(), "a,b\n1,2,3");
+            assert_eq!(invalid.text.as_text().to_string(), "a,b\n1,2,3");
         }
     }
 
@@ -494,7 +496,7 @@ mod tests {
     fn malformed_utf8_does_not_discard_later_lines() {
         let mut decoder = Decoder::default().with_syntax(Syntax::Detect);
         let update = decoder.refresh(b"bad\xffdata\nnext").unwrap().unwrap();
-        assert_eq!(update.text.to_string(), "bad�data\nnext");
+        assert_eq!(update.text.as_text().to_string(), "bad�data\nnext");
     }
 
     #[test]
@@ -504,7 +506,7 @@ mod tests {
         decoder.refresh(original).unwrap();
         let update = decoder.refresh(b"fresh").unwrap().unwrap();
         assert_eq!(update.from_line, 0);
-        assert_eq!(update.text, Text::from("fresh"));
+        assert_eq!(update.text.as_text(), Text::from("fresh"));
         let cleared = decoder.refresh(b"").unwrap().unwrap();
         assert_eq!(cleared.from_line, 0);
         assert!(cleared.text.lines.is_empty());

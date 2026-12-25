@@ -12,14 +12,16 @@ use std::{
     },
 };
 
-use ratatui::{
-    layout::Rect,
-    text::Text,
-};
+use ratatui::layout::Rect;
 
 use super::{
     Pager,
     layout::Sizing,
+};
+use crate::document::{
+    Document,
+    DocumentLine,
+    SourceMap,
 };
 use crate::{
     decoder::{
@@ -259,7 +261,7 @@ impl Window {
         let revision = self.table.revision;
         let view =
             decoder.formatted_view(data, self.settings, start.offset == 0, &mut self.table)?;
-        if revision != self.table.revision && !pager.table.is_empty() {
+        if revision != self.table.revision && !self.pages.is_empty() {
             self.realign(pager);
         }
         Ok(view)
@@ -278,7 +280,8 @@ impl Window {
                 _ => None,
             };
             for index in first..first + page.lines {
-                let Some(old) = &pager.table[index] else {
+                let current = &mut pager.document.lines[index];
+                let SourceMap::Table(old) = &current.source else {
                     continue;
                 };
                 let (map, mut line) = old.realign(
@@ -289,11 +292,14 @@ impl Window {
                 if let Some(source) = &mut syntax {
                     line = source.line(&line.to_string());
                 }
+                let source = SourceMap::Table(Box::new(map));
                 if let Some(selection) = &mut pager.selection {
-                    selection.relocate(index, old, &map);
+                    selection.relocate(index, &current.source, &source);
                 }
-                pager.table[index] = Some(map);
-                pager.document.lines[index] = line;
+                *current = DocumentLine {
+                    content: line,
+                    source,
+                };
             }
             first += page.lines;
         }
@@ -341,16 +347,14 @@ impl Window {
             self.syntax
         };
         let mut patch = None;
-        let mut maps = Vec::new();
         let mut text = if let Some(view) = table {
-            maps = view.table;
             view.text
         } else if self.mode == ColorMode::Diff {
             let mut state = self.patch_at(start.offset)?;
             let clean = anstream::adapter::strip_bytes(&data).into_vec();
             let text = state.page(&String::from_utf8_lossy(&clean));
             patch = Some(state);
-            text
+            text.into()
         } else {
             let mode = if self.mode == ColorMode::Auto {
                 ColorMode::Preserve
@@ -382,7 +386,6 @@ impl Window {
         if self.pretty && self.kind == Paging::Table {
             pager.header = self.table.header.clone();
         }
-        pager.map_table(maps, text.lines.len(), back);
         pager.insert(text, back);
         Ok(())
     }
@@ -397,7 +400,6 @@ impl Window {
             let back_row = pager.rows.partition_point(|r| r.source < last);
             if pager.top - front_rows as isize >= pager.capacity() {
                 self.pages.pop_front();
-                pager.table.drain(..first.min(pager.table.len()));
                 pager.document.lines.drain(..first);
                 pager.rows.drain(..front_rows);
                 for row in &mut pager.rows {
@@ -407,7 +409,6 @@ impl Window {
                 pager.shift_selection(-(first as isize));
             } else if back_row as isize >= pager.top + 2 * pager.capacity() {
                 self.pages.pop_back();
-                pager.table.truncate(last);
                 pager.document.lines.truncate(last);
                 pager.rows.truncate(back_row);
                 pager.shift_selection(0);
@@ -514,7 +515,7 @@ impl Window {
 }
 
 impl Pager {
-    fn insert(&mut self, text: Text<'static>, front: bool) {
+    fn insert(&mut self, text: Document, front: bool) {
         let count = text.lines.len();
         if front {
             self.document.lines.splice(..0, text.lines);
