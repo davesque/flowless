@@ -48,3 +48,7 @@ coverage:
 .PHONY: bench-display
 bench-display:
 	cargo test --locked --release --test display -- --ignored --nocapture
+
+.PHONY: bench-table
+bench-table:
+	cargo test --locked --release --bin flowless benchmark_table -- --ignored --nocapture

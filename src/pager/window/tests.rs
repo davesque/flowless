@@ -661,3 +661,102 @@ fn tsv_open_at_end_uses_header_widths_and_resets_after_truncation() {
     page(&mut window, &mut pager);
     assert_eq!(pager.document.lines[1].to_string(), "2  b");
 }
+
+fn growing_table(format: Format) -> Window {
+    let delimiter = if format == Format::Csv { "," } else { "\t" };
+    let mut file = tempfile().unwrap();
+    for i in 0..500 {
+        let mut fields = vec![
+            format!("{i:04}"),
+            "\"line one\nsecond \"\"line\"\"\"".into(),
+        ];
+        fields.extend((0..48).map(|n| (n + i % 10).to_string()));
+        if i == 499 {
+            fields[2] = "new mixed column".into();
+        }
+        writeln!(file, "{}", fields.join(delimiter)).unwrap();
+    }
+    Window::new(
+        file,
+        ColorMode::Auto,
+        Syntax::Off,
+        Settings { format, indent: 2 },
+    )
+    .unwrap()
+}
+
+#[test]
+fn table_layout_changes_preserve_records_and_raw_toggle() {
+    for format in [Format::Csv, Format::Tsv] {
+        let mut window = growing_table(format);
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.pretty = true;
+        pager.set_chop(true);
+        page(&mut window, &mut pager);
+        let original = pager.table[0]
+            .as_ref()
+            .unwrap()
+            .selected(0..usize::MAX)
+            .to_owned();
+        assert!(original.contains("\"line one\nsecond \"\"line\"\"\""));
+        while window.pages.back().unwrap().end.offset < window.len {
+            window
+                .load(window.pages.back().unwrap().end, false, &mut pager)
+                .unwrap();
+        }
+        assert_eq!(pager.table.len(), 500);
+        assert_eq!(
+            pager.table[0].as_ref().unwrap().selected(0..usize::MAX),
+            original
+        );
+        assert_eq!(
+            pager.document.lines[0].to_string().len(),
+            pager.document.lines[499].to_string().len()
+        );
+        pager.pretty = false;
+        page(&mut window, &mut pager);
+        assert!(pager.table.is_empty());
+        assert!(pager.document.lines[0].to_string().contains("\"line one"));
+    }
+}
+
+#[test]
+#[ignore = "run with make bench-table"]
+fn benchmark_table() {
+    use std::time::Instant;
+    for format in [Format::Csv, Format::Tsv] {
+        let mut window = growing_table(format);
+        let mut initial = Vec::new();
+        let mut growth = Vec::new();
+        for _ in 0..21 {
+            window.pages.clear();
+            window.table = Default::default();
+            let mut pager = Pager::new(Text::default(), Some(1));
+            pager.pretty = true;
+            pager.set_chop(true);
+            let start = Instant::now();
+            page(&mut window, &mut pager);
+            initial.push(start.elapsed());
+            while window.pages.back().unwrap().end.offset < window.len {
+                let edge = window.pages.back().unwrap().end;
+                let start = Instant::now();
+                window.load(edge, false, &mut pager).unwrap();
+                if window.pages.back().unwrap().end.offset == window.len {
+                    growth.push(start.elapsed());
+                }
+            }
+            assert!(
+                pager.document.lines[499]
+                    .to_string()
+                    .contains("new mixed column")
+            );
+        }
+        for (name, mut samples) in [("first page", initial), ("width change", growth)] {
+            samples.sort();
+            println!(
+                "{format:?} {name} p50 {:.3?} p95 {:.3?}",
+                samples[10], samples[19]
+            );
+        }
+    }
+}

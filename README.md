@@ -291,3 +291,7 @@ run both commands on the same machine under similar load.
 FLOWLESS_BENCH_BIN="$HOME/bin/flowless" make bench-display
 make bench-display
 ```
+
+Run `make bench-table` to measure the first page of a 50-column CSV
+and TSV and the cost of widening a column with 500 rows in memory.
+The report shows median and 95th percentile times across 21 runs.
