@@ -33,7 +33,7 @@ impl Window {
                 .cache
                 .string_page(other, &data, back, limit, self.settings)?
         {
-            let (page, mut text) = self.decode_page(edge, back, far, shell, layout)?;
+            let (page, mut text) = self.decode_page(edge, back, far, shell, None, layout)?;
             let mut long = string.into_line();
             let bytes = long.edge(self.cache.storage(), back && wrap)?;
             long.quoted = long.part.start > 0;
@@ -55,7 +55,7 @@ impl Window {
                 !matches!(data.last(), Some(b'\r' | b'\n'))
             };
         if !split {
-            return self.decode_page(edge, back, other, data, layout);
+            return self.decode_page(edge, back, other, data, None, layout);
         }
 
         // The next separator may be gigabytes away. Find its byte offset,
@@ -89,20 +89,13 @@ impl Window {
             && wrap
             && self.cache.kind == Paging::Json
             && edge.context.scan(&bytes, true).0.quoted;
-        let mut context = pretty::Context::default();
-        context.quoted = long.quoted;
+        // The visible slice can start inside a string. Its quote state
+        // belongs to the slice, not the page edge that moves as we scan.
         let other = Edge {
             offset: if back { extent.start } else { extent.end },
-            context,
+            ..Edge::default()
         };
-        let (mut page, mut text) = self.decode_page(edge, back, other, bytes, layout)?;
-        if page.start.offset == 0 {
-            page.start.context = Default::default();
-        }
-        if text.lines.len() == 1 {
-            text.lines[0].source = SourceMap::Long(Box::new(long));
-        }
-        Ok((page, text))
+        self.decode_page(edge, back, other, bytes, Some(long), layout)
     }
 }
 

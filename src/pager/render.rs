@@ -117,7 +117,7 @@ impl Pager {
                 if self.formatted {
                     format!("{}   ", self.format.label()).cyan()
                 } else {
-                    format!("Original ({} unavailable)   ", self.format.label()).yellow()
+                    format!("Raw {} (formatting unavailable)   ", self.format.label()).yellow()
                 }
             } else {
                 Span::default()

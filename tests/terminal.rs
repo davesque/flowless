@@ -512,6 +512,28 @@ fn large_pipe_remains_seekable_after_eof() {
 }
 
 #[test]
+fn json_beyond_the_formatting_depth_limit_keeps_raw_colors_and_explains_the_fallback() {
+    let mut file = NamedTempFile::with_suffix(".json").unwrap();
+    write!(
+        file,
+        r#"{{"title":"hello","nested":{}0{},"pad":"{}"}}"#,
+        "[".repeat(129),
+        "]".repeat(129),
+        "x".repeat(300_000)
+    )
+    .unwrap();
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect(r#"{"title":"hello""#);
+    term.key(b'P');
+    term.expect("Raw JSON (formatting unavailable)");
+    let screen = term.parser.screen();
+    assert!(screen.contents().starts_with(r#"{"title":"hello""#));
+    assert_eq!(screen.cell(0, 2).unwrap().fgcolor(), Color::Idx(4));
+    assert_eq!(screen.cell(0, 10).unwrap().fgcolor(), Color::Idx(2));
+    term.quit();
+}
+
+#[test]
 fn malformed_large_json_can_jump_to_end_and_return_to_raw_text() {
     for (tail, marker) in [
         (r#""end":"MISSING-ROOT""#, "MISSING-ROOT"),

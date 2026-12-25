@@ -189,6 +189,7 @@ impl Window {
         back: bool,
         other: Edge,
         data: Vec<u8>,
+        raw_line: Option<LongLine>,
         layout: &mut pretty::TableLayout,
     ) -> io::Result<(Page, Lines)> {
         let (start, end) = if back { (other, edge) } else { (edge, other) };
@@ -219,10 +220,15 @@ impl Window {
         let mut patch = None;
         let mut text = if let Some(view) = table {
             view.text
-        } else if !self.cache.pretty
+        } else if formatted.is_none()
             && let Some(text) = match self.cache.kind {
-                Paging::Table => syntax.csv_page(&data),
-                Paging::Json => syntax.json_page(&data, start.context.quoted),
+                Paging::Table if !self.cache.pretty => syntax.csv_page(&data),
+                Paging::Json => {
+                    let quoted = raw_line
+                        .as_ref()
+                        .map_or(start.context.quoted, |line| line.quoted);
+                    syntax.json_page(&data, quoted)
+                }
                 _ => None,
             }
         {
@@ -248,6 +254,11 @@ impl Window {
         // Even a block of invisible ANSI sequences must consume a row.
         if text.lines.is_empty() {
             text.lines.push(Default::default());
+        }
+        if let Some(line) = raw_line
+            && text.lines.len() == 1
+        {
+            text.lines[0].source = SourceMap::Long(Box::new(line));
         }
         let page = Page {
             start,
@@ -310,9 +321,6 @@ impl Window {
             jump = None;
         }
         let changed = self.cache.pretty != pager.pretty;
-        if changed && jump.is_none() {
-            self.extend_line(pager, true)?;
-        }
         self.cache.pretty = pager.pretty;
         let reload = self.cache.pages().is_empty() || jump.is_some() || changed;
         let at_end = self
@@ -324,6 +332,11 @@ impl Window {
             && pager.top > 0;
         let end = jump.unwrap_or(pager.following || changed && at_end);
         if reload {
+            // A toggle anchored at either known end does not need to
+            // search the entire line for the opposite end.
+            if changed && jump.is_none() && !end && self.pending_line == Some(true) {
+                self.extend_line(pager, true)?;
+            }
             let mut edge = Edge::default();
             if end {
                 edge.offset = self.cache.len;

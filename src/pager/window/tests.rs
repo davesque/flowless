@@ -1019,6 +1019,46 @@ fn raw_csv_paging_retains_colors_and_records_when_moving_backward() {
 }
 
 #[test]
+fn pretty_toggle_after_a_raw_tail_seek_starts_with_clean_json_state() {
+    use crate::document::tests::{
+        MIB,
+        Pathological,
+        SIZE,
+    };
+
+    // Preserve both ends of the demo and the tail's exact slice alignment.
+    let mut source = Pathological::default();
+    let mut data = source.read(0..MIB).unwrap();
+    data.extend(source.read(SIZE - MIB..SIZE).unwrap());
+    for keys in ["bP", "SP", "bSP"] {
+        let mut window = fixture(&data, false);
+        window.mode = ColorMode::Auto;
+        window.syntax = Format::Json.syntax();
+        let mut pager = Pager::new(Text::default(), Some(1));
+        page(&mut window, &mut pager);
+        pager.handle(KeyCode::End.into());
+        page(&mut window, &mut pager);
+        let SourceMap::Long(tail) = &pager.document.lines[0].source else {
+            panic!("expected a slice of the raw line");
+        };
+        assert!(tail.quoted);
+        assert_eq!(
+            pager.document.lines[0].spans[0].style.fg,
+            Some(ratatui::style::Color::Indexed(2))
+        );
+        for key in keys.chars() {
+            pager.handle(KeyCode::Char(key).into());
+            page(&mut window, &mut pager);
+        }
+        assert!(pager.formatted, "G{keys}");
+        assert_eq!(window.current(&pager).unwrap().start, Edge::default());
+        let marker = &pager.rows[1].line;
+        assert_eq!(marker.to_string(), r#"  "marker": "START-FLOWLESS","#);
+        assert!(marker.spans.iter().any(|span| span.style.fg.is_some()));
+    }
+}
+
+#[test]
 fn virtual_gigabyte_has_one_unwrapped_row_and_continuous_wrapped_pages() {
     use crate::document::tests::{
         Pathological,
@@ -1227,15 +1267,23 @@ fn wrapped_jumps_never_read_the_middle_of_the_virtual_gigabyte() {
     for jump in ['g', 'G', 'g'] {
         pager.handle(KeyCode::Char(jump).into());
         page(&mut window, &mut pager);
-        let text = pager
-            .visible()
-            .map(|r| r.line.to_string())
-            .collect::<String>();
-        assert!(text.contains(if jump == 'G' {
+        let marker = if jump == 'G' {
             "END-FLOWLESS"
         } else {
             "START-FLOWLESS"
-        }));
+        };
+        for pretty in [false, true, false] {
+            if pager.pretty != pretty {
+                pager.handle(KeyCode::Char('P').into());
+                page(&mut window, &mut pager);
+            }
+            assert_eq!(pager.formatted, pretty);
+            let text = pager
+                .visible()
+                .map(|r| r.line.to_string())
+                .collect::<String>();
+            assert!(text.contains(marker));
+        }
     }
 }
 
