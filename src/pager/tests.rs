@@ -219,6 +219,9 @@ fn follow_pins_the_last_row_until_paused_then_catches_up() {
     assert_eq!(pager.top, 75);
     press(&mut pager, 'F');
     assert_eq!(pager.top, 76);
+    assert!(press(&mut pager, 'F'));
+    assert!(pager.following);
+    assert_eq!(pager.top, 76);
     press(&mut pager, 'k');
     assert!(!pager.following);
     assert_eq!(pager.top, 75);
@@ -232,7 +235,6 @@ fn all_follow_interrupts_leave_the_pager_open() {
         KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL),
         KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
         KeyCode::Esc.into(),
-        KeyCode::Char('F').into(),
     ] {
         press(&mut pager, 'F');
         assert!(pager.following);
@@ -1346,6 +1348,19 @@ fn help_groups_commands_and_reflows_on_resize() {
             ] {
                 assert!(text.contains(title), "{title} missing at {width}");
             }
+            for keys in [
+                "j / k   ↓ / ↑",
+                "f / b   PgDn / PgUp",
+                "g / G   Home / End",
+                "← / →",
+                "↑ / ↓",
+                "Home/End   Ctrl+A/Ctrl+E",
+                "Esc, Ctrl+C, Ctrl+X",
+                ":h, :help, F1",
+            ] {
+                assert!(text.contains(keys), "{keys} missing at {width}");
+            }
+            assert!(!text.contains("(also"));
             assert!(!row(height - 1).contains("scroll"));
         } else {
             assert!(row(height - 1).contains("scroll"));
@@ -1355,7 +1370,7 @@ fn help_groups_commands_and_reflows_on_resize() {
             let last = (0..width)
                 .map(|x| frame.buffer[(x, height - 2)].symbol())
                 .collect::<String>();
-            assert!(last.contains("active"));
+            assert!(last.contains("Close help"));
         }
     }
 }

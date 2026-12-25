@@ -308,6 +308,9 @@ impl Pager {
     }
 
     fn handle(&mut self, key: KeyEvent) -> bool {
+        if self.following && self.prompt.is_none() && key.code == KeyCode::Char('F') {
+            return true;
+        }
         self.notice = None;
         if self.prompt.is_some() {
             self.prompt_key(key);
@@ -317,8 +320,7 @@ impl Pager {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (screen / 2).max(1);
         if self.following
-            && (matches!(key.code, KeyCode::Char('F') | KeyCode::Esc)
-                || ctrl && matches!(key.code, KeyCode::Char('c' | 'x')))
+            && (key.code == KeyCode::Esc || ctrl && matches!(key.code, KeyCode::Char('c' | 'x')))
         {
             self.following = false;
             self.help = None;

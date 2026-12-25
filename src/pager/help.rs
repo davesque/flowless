@@ -17,34 +17,34 @@ const BROWSE: &[Section] = &[
     Section {
         title: "Navigation",
         bindings: &[
-            ("j / k", "Down / up one row (also Down / Up)"),
-            ("f / b", "Page forward / back (also PgDn / PgUp)"),
+            ("j / k   ↓ / ↑", "Down / up one row"),
+            ("f / b   PgDn / PgUp", "Forward / back one screen"),
+            ("Enter / Space", "Forward one row / one screen"),
             ("d / u", "Forward / back half a screen"),
-            ("g / G", "Start / end of file (also Home / End)"),
+            ("g / G   Home / End", "Start / end of file"),
             ("e / y", "Down / up five rows"),
-            ("Space / Enter", "Forward one screen / one row"),
-            ("Wheel", "Scroll one row, even past file edges"),
-            ("J / K", "Down / up one row past file edges"),
-            ("E / Y", "Down / up five rows past file edges"),
+            ("Wheel", "Scroll one row, even past edges"),
+            ("J / K", "Down / up one row past edges"),
+            ("E / Y", "Down / up five rows past edges"),
         ],
     },
     Section {
         title: "Display and columns",
         bindings: &[
             ("P", "Toggle pretty-printing"),
-            ("S", "Toggle wrapping and reset horizontal pan"),
-            ("Left / Right", "Pan one table field or half a column"),
-            ("0 / $", "Pan to start / end of visible lines"),
+            ("S", "Toggle wrapping and reset pan"),
+            ("← / →", "Pan one field or half a column"),
+            ("0 / $", "Start / end of visible lines"),
             ("h / l", "Previous / next display column"),
         ],
     },
     Section {
         title: "Search",
         bindings: &[
-            ("/ or ?", "Search forward or backward with a regex"),
-            ("n / N", "Repeat search / reverse direction"),
-            ("Esc / Ctrl+H", "Clear highlights and keep the pattern"),
-            ("Esc / Ctrl+C", "Cancel a prompt or stop a search"),
+            ("/ or ?", "Search forward / back by regex"),
+            ("n / N", "Repeat / reverse search"),
+            ("Esc, Ctrl+H", "Hide highlights, keep pattern"),
+            ("Esc, Ctrl+C", "Cancel prompt or search"),
         ],
     },
 ];
@@ -53,13 +53,11 @@ const TOOLS: &[Section] = &[
     Section {
         title: "Prompt editing",
         bindings: &[
-            ("Enter", "Submit (empty search repeats last pattern)"),
-            ("Up / Down", "Browse search history"),
-            ("Left / Right", "Move the cursor"),
-            ("Backspace", "Erase one character or close empty prompt"),
-            ("Ctrl+W", "Erase the previous word"),
-            ("Ctrl+U", "Erase to the start"),
-            ("Home / End", "Start / end (also Ctrl+A / Ctrl+E)"),
+            ("Enter", "Submit or repeat last search"),
+            ("↑ / ↓", "Previous / next search"),
+            ("Backspace", "Close an empty prompt"),
+            ("Ctrl+W / Ctrl+U", "Erase previous word / to start"),
+            ("Home/End   Ctrl+A/Ctrl+E", "Start / end of input"),
             ("Tab", "Complete :h to :help"),
         ],
     },
@@ -67,23 +65,23 @@ const TOOLS: &[Section] = &[
         title: "Selection and copy",
         bindings: &[
             ("Left drag", "Select text"),
-            ("c", "Copy selection"),
-            ("Right-click", "Open Copy menu on selected text"),
+            ("c, Enter in Copy menu", "Copy selection"),
+            ("Right-click", "Open Copy menu on selection"),
         ],
     },
     Section {
         title: "Follow",
         bindings: &[
-            ("F", "Start or stop following new lines"),
-            ("Esc / Ctrl+C", "Stop following (also Ctrl+X)"),
+            ("F", "Follow new lines"),
+            ("Esc, Ctrl+C, Ctrl+X", "Stop following"),
         ],
     },
     Section {
         title: "Help and quit",
         bindings: &[
-            ("q / Q", "Quit the pager or close help"),
-            (":h / :help", "Open help with Enter (also F1)"),
-            ("Esc / Ctrl+C", "Quit when no other action is active"),
+            ("q, Esc, Ctrl+C", "Quit when no action is active"),
+            (":h, :help, F1", "Open help"),
+            ("q, Esc, F1", "Close help"),
         ],
     },
 ];
@@ -100,9 +98,9 @@ fn lines(sections: impl Iterator<Item = &'static Section>, width: usize) -> Vec<
                 .bold(),
         );
         for &(keys, action) in section.bindings {
-            let mut line = Line::from(format!("  {keys:<15}").cyan());
-            let indent = if width >= 36 { 17 } else { 4 };
-            if width < 36 {
+            let mut line = Line::from(format!("  {keys:<26}").cyan());
+            let indent = if width >= 48 { 28 } else { 4 };
+            if width < 48 {
                 rows.push(line);
                 line = Line::from("    ");
             }
@@ -149,10 +147,12 @@ pub(super) fn draw(frame: &mut Frame, scroll: &mut usize) {
             );
         }
     }
-    let footer = if count > height {
-        " q/Esc close help   j/k scroll "
+    let footer = if count > height && area.width >= 54 {
+        " q/Esc/F1 close help   j/k, ↓/↑, wheel scroll "
+    } else if count > height {
+        " q close help   j/k, ↓/↑ scroll "
     } else {
-        " q / Esc  close help "
+        " q/Esc/F1 close help "
     };
     frame.render_widget(
         footer.black().on_cyan(),
