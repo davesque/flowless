@@ -22,68 +22,99 @@ use std::{
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. P toggles pretty-printing. F follows new lines. Ctrl+C or Ctrl+X stops following. / and ? search forward and backward. n repeats and N reverses. :h opens help. q quits."
+    disable_help_flag = true,
+    disable_version_flag = true,
+    arg(clap::Arg::new("help").short('h').long("help").action(clap::ArgAction::Help)
+        .help_heading("General").help("Print help")),
+    arg(clap::Arg::new("version").short('V').long("version").action(clap::ArgAction::Version)
+        .help_heading("General").help("Print version")),
+    after_help = "Quick reference
+  j/k   Move one row                e/y   Move five rows
+  d/u   Move half a screen          f/b   Move a full screen
+  /     Search forward by regex     ?     Search backward by regex
+  n     Repeat search               N     Reverse search
+  P     Toggle pretty-printing      S     Toggle wrapping
+  F     Follow new lines            Esc, Ctrl+C, Ctrl+X   Stop following
+  :h    Open full help              q     Quit"
 )]
 pub struct Options {
-    /// Fix the column count (default: fit columns to text and terminal size)
-    #[arg(short = 'n', visible_short_alias = 'c', long)]
+    /// Set columns (default: auto-fit)
+    #[arg(short = 'n', visible_short_alias = 'c', long, help_heading = "Display")]
     pub columns: Option<NonZeroU16>,
 
     /// Start with long lines clipped instead of wrapped
-    #[arg(short = 'S', long)]
+    #[arg(short = 'S', long, help_heading = "Display")]
     pub chop_long_lines: bool,
 
-    /// Scroll backward until the first row reaches the bottom of the last column
-    #[arg(long)]
+    /// Scroll the first row to the bottom right
+    #[arg(long, help_heading = "Display")]
     pub scroll_past_start: bool,
 
-    /// Scroll forward until the last row reaches the top of the first column
-    #[arg(long)]
+    /// Scroll the last row to the top left
+    #[arg(long, help_heading = "Display")]
     pub scroll_past_end: bool,
 
-    /// Start at the end and follow new lines (also +F)
-    #[arg(short = 'F', long)]
-    pub follow: bool,
-
-    /// Pretty-print the input using its file extension (default for stdin: JSON)
-    #[arg(short = 'p', long, conflicts_with = "diff")]
+    /// Pretty-print by extension (stdin defaults to JSON)
+    /// CSV and TSV start with wrapping off
+    #[arg(
+        verbatim_doc_comment,
+        short = 'p',
+        long,
+        conflicts_with = "diff",
+        help_heading = "Pretty printing"
+    )]
     pretty: bool,
 
-    /// Select a format and start in pretty mode
-    #[arg(long, value_enum, conflicts_with_all = ["diff","jsonl"])]
+    #[arg(long, value_enum, help = "Pretty-print as the specified format\n", conflicts_with_all = ["diff", "jsonl"], help_heading = "Pretty printing")]
     format: Option<Format>,
 
-    /// Spaces per indentation level or between table columns
-    #[arg(long, default_value_t=pretty::DEFAULT_INDENT, value_parser=clap::value_parser!(u8).range(1..=16))]
+    /// Spaces per level or column gap (1–16)
+    #[arg(long, default_value_t=pretty::DEFAULT_INDENT, value_parser=clap::value_parser!(u8).range(1..=16), help_heading = "Pretty printing")]
     indent: u8,
 
-    /// Pretty-print each line as a separate JSON record (also .jsonl and .ndjson with -p)
-    #[arg(long, conflicts_with = "diff")]
+    /// Pretty-print one JSON record per line
+    /// Also used by -p for .jsonl and .ndjson files
+    #[arg(
+        verbatim_doc_comment,
+        long,
+        conflicts_with = "diff",
+        help_heading = "Pretty printing"
+    )]
     jsonl: bool,
 
-    /// Highlight as a language by name or extension (e.g. rust, py, json)
-    #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG")]
+    /// Highlight by name or extension (rust, py, json)
+    #[arg(short = 'l', long, group = "color", value_parser = syntax::language, value_name = "LANG", help_heading = "Syntax highlighting")]
     language: Option<Language>,
 
-    /// Guess the language from the first line, including on stdin
-    #[arg(long, group = "color")]
+    /// Guess language from the first line, even on stdin
+    #[arg(long, group = "color", help_heading = "Syntax highlighting")]
     detect_syntax: bool,
 
     /// Show supported languages and file extensions
-    #[arg(long)]
+    #[arg(long, help_heading = "Syntax highlighting")]
     pub list_languages: bool,
 
     /// Keep input colors and skip automatic highlighting
-    #[arg(short = 'R', long, alias = "plain", group = "color")]
+    #[arg(
+        short = 'R',
+        long,
+        alias = "plain",
+        group = "color",
+        help_heading = "Syntax highlighting"
+    )]
     preserve_color: bool,
 
-    /// Replace input colors with Git patch highlighting, even without a Git header
-    #[arg(long, group = "color")]
+    /// Highlight as a Git patch, even without a header
+    #[arg(long, group = "color", help_heading = "Syntax highlighting")]
     diff: bool,
 
     /// Remove input colors and disable highlighting
-    #[arg(long, group = "color")]
+    #[arg(long, group = "color", help_heading = "Syntax highlighting")]
     pub no_color: bool,
+
+    /// Start at the end and follow new lines (also +F)
+    #[arg(short = 'F', long, help_heading = "General", display_order = 0)]
+    pub follow: bool,
 
     /// Input file (omit or use - for standard input)
     pub file: Option<PathBuf>,

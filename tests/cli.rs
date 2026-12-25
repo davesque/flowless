@@ -8,6 +8,27 @@ fn run(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn help_groups_options_and_explains_pager_defaults() {
+    for flag in ["-h", "--help"] {
+        let output = run(&[flag]);
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for expected in [
+            "Display:",
+            "Pretty printing:",
+            "Syntax highlighting:",
+            "General:",
+            "CSV and TSV start with wrapping off",
+            "1–16",
+            "Quick reference",
+            "Esc, Ctrl+C, Ctrl+X",
+        ] {
+            assert!(help.contains(expected), "{flag} missing {expected}");
+        }
+    }
+}
+
+#[test]
 fn redirected_output_preserves_the_input_bytes() {
     let output = run(&["-n", "3", "Cargo.toml"]);
     assert!(output.status.success());
