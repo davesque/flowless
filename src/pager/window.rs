@@ -217,6 +217,11 @@ impl Window {
         let mut patch = None;
         let mut text = if let Some(view) = table {
             view.text
+        } else if !self.cache.pretty
+            && self.cache.kind == Paging::Table
+            && let Some(text) = syntax.csv_page(&data)
+        {
+            text.into()
         } else if self.mode == ColorMode::Diff {
             let mut state = self.cache.patch_at(start.offset)?;
             let clean = anstream::adapter::strip_bytes(&data).into_vec();

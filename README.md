@@ -324,4 +324,6 @@ make bench-display
 
 Run `make bench-table` to measure the first page of a 50-column CSV
 and TSV and the cost of widening a column with 500 rows in memory.
-The report shows median and 95th percentile times across 21 runs.
+It also measures backward paging from the end of a wide CSV with
+pretty-printing off and long lines clipped. The report shows median and
+95th percentile times across 21 samples.

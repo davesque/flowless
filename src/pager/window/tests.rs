@@ -919,3 +919,96 @@ fn search_reveals_offscreen_csv_fields() {
     assert!(line[hit.byte..].starts_with("column"));
     assert!(pager.left <= hit.byte && hit.byte < pager.left + 10);
 }
+
+#[test]
+#[ignore = "run with make bench-table"]
+fn benchmark_table_raw_backward() {
+    use std::time::Instant;
+    let mut file = tempfile().unwrap();
+    let values = ",12345".repeat(96);
+    for n in 0..5000 {
+        writeln!(file, "{n},\"Orion, Nebula\",Calibration\tverified{values}").unwrap();
+    }
+    let mut window = Window::new(
+        file,
+        ColorMode::Auto,
+        Syntax::File(crate::syntax::language("csv").unwrap()),
+        Settings {
+            format: Format::Csv,
+            indent: 2,
+        },
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), None);
+    let area = Rect::new(0, 0, 223, 86);
+    pager.pretty = true;
+    pager.set_chop(true);
+    window.sync(&mut pager, area).unwrap();
+    for key in ['P', 'G'] {
+        pager.handle(KeyCode::Char(key).into());
+        window.sync(&mut pager, area).unwrap();
+        pager.layout(area);
+    }
+    let mut samples = Vec::new();
+    for _ in 0..21 {
+        let previous = window.cache.pages().front().unwrap().start.offset;
+        let start = Instant::now();
+        pager.handle(KeyCode::Char('b').into());
+        window.sync(&mut pager, area).unwrap();
+        pager.layout(area);
+        samples.push(start.elapsed());
+        assert!(window.cache.pages().front().unwrap().start.offset < previous);
+    }
+    samples.sort();
+    println!(
+        "Raw CSV page back p50 {:.3?} p95 {:.3?}",
+        samples[10], samples[19]
+    );
+}
+
+#[test]
+fn raw_csv_paging_retains_colors_and_records_when_moving_backward() {
+    let mut file = tempfile().unwrap();
+    for n in 0..1600 {
+        writeln!(
+            file,
+            "row{n:04},\"a,b\",{},Calibration\tverified,\"a\"\"b\"",
+            "x".repeat(160)
+        )
+        .unwrap();
+    }
+    let mut window = Window::new(
+        file,
+        ColorMode::Auto,
+        Syntax::file(std::path::Path::new("data.csv")),
+        Settings {
+            format: Format::Csv,
+            indent: 2,
+        },
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    pager.set_chop(true);
+    page(&mut window, &mut pager);
+    for key in ['P', 'G'] {
+        pager.handle(KeyCode::Char(key).into());
+        page(&mut window, &mut pager);
+    }
+    for n in 1..=40 {
+        pager.handle(KeyCode::Char('b').into());
+        page(&mut window, &mut pager);
+        let first = pager.visible().next().unwrap();
+        assert!(
+            first
+                .line
+                .to_string()
+                .starts_with(&format!("row{:04},\"a,b\",", 1580 - 20 * n))
+        );
+        assert_eq!(
+            first.line.spans[0].style.fg,
+            Some(ratatui::style::Color::Indexed(6))
+        );
+        assert!(window.cache.pages().len() <= 4);
+    }
+}

@@ -1,3 +1,5 @@
+mod csv;
+
 use std::{
     io,
     path::Path,
@@ -33,6 +35,7 @@ use two_face::theme::{
     EmbeddedThemeName,
 };
 
+const MAX_SYNTAX_LINE: usize = 16 * 1024;
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_no_newlines);
 static THEMES: LazyLock<theme::EmbeddedLazyThemeSet> = LazyLock::new(theme::extra);
 static COLORS: LazyLock<Highlighter> =
@@ -150,7 +153,7 @@ impl Source {
 
     pub fn line(&mut self, line: &str) -> Line<'static> {
         // Keep pathological minified lines readable without running the grammar on them.
-        if line.len() > 16 * 1024 {
+        if line.len() > MAX_SYNTAX_LINE {
             return Line::from(line.to_owned());
         }
         let Ok(ops) = self.parser.parse_line(line, &SYNTAXES) else {
