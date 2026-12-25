@@ -37,8 +37,9 @@ sample, with a minimum of 60 and a maximum of 100 terminal cells.
 
 Use `-n 3` or `--panes 3` to request three panes. The older `--columns`
 and `-c` options still work. Long lines wrap to the pane width.
-For small inputs the status bar counts display rows,
-including wrapped continuations.
+For small inputs, `lines 1–8/100` means lines 1 through 8 of 100 are
+visible. A wrapped line counts once. Pretty mode counts formatted lines,
+including a table header once. Scrolling still moves by display row.
 
 To change the layout while reading, type `:panes 3` and press Enter.
 Use `:panes auto` to fit panes to the currently loaded text and resume
@@ -71,9 +72,18 @@ The setting lasts until you quit.
 ## Search
 
 Type `/` for a forward search or `?` for a backward search, enter a pattern,
-and press Enter. Try `/(?i)error` to find “error” in any case or `?\bTODO\b`
+and press Enter. Try `/\cerror` to find “error” in any case or `?\bTODO\b`
 to find a previous whole-word match. Flowless uses Rust regular expressions.
 Lookaround and backreferences are unavailable.
+
+Searches are case-sensitive by default. Start Flowless with `-i`
+(`--ignore-case`) to ignore case unless the pattern contains an uppercase
+letter. Use `-I` (`--IGNORE-CASE`) to ignore case even with uppercase letters.
+
+For one search, put `\c` anywhere in the pattern to ignore case or `\C` to
+match case exactly. For example, `/error\c` also finds `ERROR`, while
+`/\CError` finds only `Error` even with `-I`. The last override wins.
+Repeats keep that choice. Inline regex flags such as `(?i)` still work.
 
 Search starts at the first visible row for `/` and the last visible row for
 `?`. Matches appear in gold with the current match in bold orange. Press
@@ -170,7 +180,7 @@ printf 'city\tcount\nKyoto\t42\n' | flowless --format tsv
 printf '%s\n' '{"id":1}' '{"id":2}' | flowless --jsonl
 ```
 
-Use `--format` to select a format explicitly and start in pretty mode.
+Use `-f` or `--format` to select a format and start in pretty mode.
 For pipes and unknown extensions, `-p` defaults to JSON.
 
 | Format | What you see |
@@ -188,7 +198,10 @@ Use Left and Right to pan by field or press `S` to wrap long rows. Press
 
 CSV and TSV tables show likely headers in bold cyan and booleans in blue.
 A first row of nonempty text labels is treated as a header when more
-rows follow. Numeric columns align to the right, including decimals,
+rows follow. Use `--no-header` to treat the first row as data and let it
+scroll with the rest of the table.
+
+Numeric columns align to the right, including decimals,
 negative values, and scientific notation. Empty cells do not affect
 alignment. Mixed columns and zero-padded IDs stay left-aligned.
 
@@ -221,7 +234,8 @@ flowless -F -p events.jsonl
 Flowless pages through large files in a moving window. The threshold is
 256 KiB for most files. TOML, YAML, and XML use a whole-document formatter
 up to 2 MiB. Larger files in those formats open in their original layout.
-The status bar shows a byte range and the total input size. On a single
+The status bar shows a byte range and the total input size, such as
+`bytes 1–240/524288`. On a single
 oversized line of raw JSON, the range follows the visible text. For other
 views it can include nearby text.
 A selection clears when one of its endpoints leaves the cache.
@@ -272,7 +286,7 @@ that starts with just `{`, choose the language yourself.
 cat script | flowless --detect-syntax
 git show HEAD:src/main.rs | flowless -l rust
 flowless --language json response.txt
-flowless --list-languages
+flowless --list-languages | flowless -f tsv
 ```
 
 `-l` accepts a language name or extension and replaces incoming colors.

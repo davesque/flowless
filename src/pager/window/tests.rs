@@ -200,7 +200,7 @@ fn oversized_lines_in_chop_mode_occupy_one_row_even_at_the_end() {
     assert_eq!(pager.visible().count(), 1);
     assert_eq!(pager.rows.len(), 1);
     assert_eq!(window.cache.pages().len(), 1);
-    assert_eq!(pager.location.as_deref(), Some("bytes 1–30 / 393216"));
+    assert_eq!(pager.location.as_deref(), Some("bytes 1–30/393216"));
 }
 
 #[test]
@@ -506,6 +506,7 @@ fn large_csv_keeps_quoted_records_together_from_either_end() {
     let settings = Settings {
         format: Format::Csv,
         indent: 4,
+        ..Default::default()
     };
     let mut window = Window::new(file, ColorMode::Never, Syntax::Off, settings).unwrap();
     let mut pager = Pager::new(Text::default(), Some(1));
@@ -733,7 +734,10 @@ fn growing_table(format: Format) -> Window {
         file,
         ColorMode::Auto,
         Syntax::Off,
-        Settings { format, indent: 2 },
+        Settings {
+            format,
+            ..Default::default()
+        },
     )
     .unwrap()
 }
@@ -840,7 +844,7 @@ fn explicit_syntax_realigns_only_mapped_pages() {
         Syntax::Explicit(crate::syntax::language("json").unwrap()),
         Settings {
             format: Format::Csv,
-            indent: 2,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1055,7 +1059,7 @@ fn benchmark_table_raw_backward() {
         Syntax::File(crate::syntax::language("csv").unwrap()),
         Settings {
             format: Format::Csv,
-            indent: 2,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1103,7 +1107,7 @@ fn raw_csv_paging_retains_colors_and_records_when_moving_backward() {
         Syntax::file(std::path::Path::new("data.csv")),
         Settings {
             format: Format::Csv,
-            indent: 2,
+            ..Default::default()
         },
     )
     .unwrap();
@@ -1194,7 +1198,7 @@ fn virtual_gigabyte_has_one_unwrapped_row_and_continuous_wrapped_pages() {
         pager.handle(KeyCode::Char(key).into());
         window.sync(&mut pager, area).unwrap();
         assert_eq!((pager.panes, pager.rows.len(), pager.top), (1, 1, 0));
-        assert_eq!(pager.location.as_deref(), Some("bytes 1–240 / 1073741824"));
+        assert_eq!(pager.location.as_deref(), Some("bytes 1–240/1073741824"));
     }
     pager.handle(KeyCode::Char('$').into());
     window.sync(&mut pager, area).unwrap();
@@ -1203,7 +1207,7 @@ fn virtual_gigabyte_has_one_unwrapped_row_and_continuous_wrapped_pages() {
     assert_eq!(pager.visible_bytes(row).unwrap().end, SIZE);
     pager.handle(KeyCode::Char('0').into());
     window.sync(&mut pager, area).unwrap();
-    assert_eq!(pager.location.as_deref(), Some("bytes 1–240 / 1073741824"));
+    assert_eq!(pager.location.as_deref(), Some("bytes 1–240/1073741824"));
     pager.handle(KeyCode::Char('S').into());
     window.sync(&mut pager, area).unwrap();
     assert_eq!(pager.panes, 2);

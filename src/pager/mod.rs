@@ -5,6 +5,7 @@ mod render;
 mod search;
 mod selection;
 pub mod window;
+pub use search::SearchCase;
 use selection::Selection;
 #[cfg(test)]
 mod tests;
@@ -49,6 +50,7 @@ pub struct Pager {
     pan_inset: usize,
     help: Option<usize>,
     prompt: Option<prompt::Prompt>,
+    pub search_case: SearchCase,
     search: search::Search,
     rows: Vec<Row>,
     selection: Option<Selection>,
@@ -84,6 +86,7 @@ impl Pager {
             pan_inset: 0,
             help: None,
             prompt: None,
+            search_case: SearchCase::default(),
             search: Default::default(),
             rows: Vec::new(),
             selection: None,
@@ -162,6 +165,16 @@ impl Pager {
         let start = self.top.max(0) as usize;
         let end = (self.top + self.capacity()) as usize;
         start..end.min(self.rows.len())
+    }
+
+    // One-based logical lines, including the header only at the start.
+    fn visible_line_range(&self) -> (usize, usize) {
+        let rows = &self.rows[self.visible_range()];
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return (0, 0);
+        };
+        let start = if self.top <= 0 { 1 } else { first.source + 1 };
+        (start, last.source + 1)
     }
 
     fn visible(&self) -> impl Iterator<Item = &Row> {

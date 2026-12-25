@@ -158,18 +158,18 @@ fn keys_and_resize_reflow_the_screen() {
         writeln!(file, "row{n:03}").unwrap();
     }
     let mut term = Terminal::start(flowless().arg(file.path()));
-    term.expect("1–8 / 100   1 pane");
+    term.expect("lines 1–8/100   1 pane");
     term.resize(200);
-    term.expect("1–24 / 100   3 panes");
+    term.expect("lines 1–24/100   3 panes");
     term.key(b'K');
-    term.expect("1–23 / 100");
+    term.expect("lines 1–23/100");
     assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
     term.key(b'G');
-    term.expect("77–100 / 100");
+    term.expect("lines 77–100/100");
     term.key(b'E');
-    term.expect("82–100 / 100");
+    term.expect("lines 82–100/100");
     term.resize(130);
-    term.expect("82–97 / 100   2 panes");
+    term.expect("lines 82–97/100   2 panes");
     term.quit();
 }
 
@@ -178,10 +178,10 @@ fn ctrl_c_keeps_browsing_and_uppercase_q_quits() {
     let mut file = NamedTempFile::new().unwrap();
     file.write_all(&b"row\n".repeat(20)).unwrap();
     let mut term = Terminal::start(flowless().arg(file.path()));
-    term.expect("1–8 / 20");
+    term.expect("lines 1–8/20");
     term.key(3);
     term.key(b'j');
-    term.expect("2–9 / 20");
+    term.expect("lines 2–9/20");
     term.key(b'Q');
     term.finish();
 }
@@ -193,18 +193,18 @@ fn pane_commands_preserve_position_and_restore_auto_sizing() {
         writeln!(file, "row{n:03}").unwrap();
     }
     let mut term = Terminal::start(flowless().args(["-n", "1"]).arg(file.path()));
-    term.expect("1–8 / 100   1 pane");
+    term.expect("lines 1–8/100   1 pane");
     term.key(b'f');
-    term.expect("9–16 / 100");
+    term.expect("lines 9–16/100");
     term.pty.write_all(b":p\t2\r").unwrap();
-    term.expect("9–24 / 100   2 panes");
+    term.expect("lines 9–24/100   2 panes");
     term.resize(200);
     term.pty.write_all(b":panes a\t").unwrap();
     term.expect(":panes auto");
     term.key(b'\r');
-    term.expect("9–32 / 100   3 panes");
+    term.expect("lines 9–32/100   3 panes");
     term.resize(100);
-    term.expect("9–16 / 100   1 pane");
+    term.expect("lines 9–16/100   1 pane");
     term.quit();
 }
 
@@ -216,14 +216,14 @@ fn follow_pauses_catches_up_and_handles_truncation() {
     writeln!(file, "alpha").unwrap();
     term.expect("alpha");
     term.key(3);
-    term.expect("\n  1–");
+    term.expect("\n  lines 1–");
     writeln!(file, "bravo").unwrap();
     term.key(b'F');
     term.expect("bravo");
     fs::write(file.path(), "new\n").unwrap();
     term.expect("new");
     term.key(24);
-    term.expect("\n  1–");
+    term.expect("\n  lines 1–");
     assert!(!term.parser.screen().contents().contains("bravo"));
     term.quit();
 }
@@ -236,7 +236,7 @@ fn keyboard_works_while_stdin_is_open() {
     pipe.write_all(b"hello\n\x1b[3").unwrap();
     term.expect("hello");
     term.key(3);
-    term.expect("\n  1–");
+    term.expect("\n  lines 1–");
     pipe.write_all(b"1mthere\x1b[0m\n").unwrap();
     term.expect("there");
     assert_ne!(
@@ -256,12 +256,12 @@ fn file_syntax_and_color_overrides_render_in_the_terminal() {
         (&["--no-color"][..], false),
     ] {
         let mut term = Terminal::start(flowless().args(flags).arg(file.path()));
-        term.expect("\n  1–");
+        term.expect("\n  lines 1–");
         let screen = term.parser.screen();
         assert!(screen.contents().contains("fn main() {}"));
         assert_eq!(
             screen.contents().lines().last().unwrap().trim(),
-            "1–1 / 1   1 pane   :h help"
+            "lines 1–1/1   1 pane   :h help"
         );
         assert_eq!(
             screen.cell(0, 3).unwrap().fgcolor() != Color::Default,
@@ -376,7 +376,7 @@ fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
             assert_eq!(selected.bgcolor(), Color::Default);
         }
         term.key(b'g');
-        term.expect("\n  1–");
+        term.expect("\n  lines 1–");
         term.key(b'q');
         let output = term.finish();
         assert!(output.contains("\x1b[?1006h") && output.contains("\x1b[?1006l"));
@@ -441,12 +441,12 @@ fn mouse_wheel_shows_padding_at_both_edges() {
         writeln!(file, "row{n}").unwrap();
     }
     let mut term = Terminal::start(flowless().arg(file.path()));
-    term.expect("1–8 / 8");
+    term.expect("lines 1–8/8");
     term.pty.write_all(b"\x1b[<64;1;1M").unwrap();
-    term.expect("1–7 / 8");
+    term.expect("lines 1–7/8");
     assert_eq!(term.parser.screen().cell(0, 0).unwrap().contents(), "~");
     term.pty.write_all(b"\x1b[<65;1;1M\x1b[<65;1;1M").unwrap();
-    term.expect("2–8 / 8");
+    term.expect("lines 2–8/8");
     assert_eq!(term.parser.screen().cell(7, 0).unwrap().contents(), "~");
     term.quit();
 }
@@ -457,7 +457,7 @@ fn pretty_json_toggles_without_changing_the_file() {
     let raw = r#"{"items":[1,2]}"#;
     fs::write(file.path(), raw).unwrap();
     let mut term = Terminal::start(flowless().arg("-p").arg(file.path()));
-    term.expect("1–6 / 6");
+    term.expect("lines 1–6/6");
     assert!(
         term.parser
             .screen()
@@ -467,7 +467,7 @@ fn pretty_json_toggles_without_changing_the_file() {
     term.key(b'P');
     term.expect(raw);
     term.key(b'P');
-    term.expect("1–6 / 6");
+    term.expect("lines 1–6/6");
     term.quit();
     assert_eq!(fs::read_to_string(file.path()).unwrap(), raw);
 }
@@ -479,7 +479,7 @@ fn pretty_pipe_waits_for_a_complete_document() {
     input.write_all(b"[1,").unwrap();
     term.expect("[1,");
     input.write_all(b"2]").unwrap();
-    term.expect("1–4 / 4");
+    term.expect("lines 1–4/4");
     input.write_all(b" []").unwrap();
     term.expect("[1,2] []");
     term.quit();
@@ -701,6 +701,24 @@ fn pretty_csv_and_tsv_share_header_and_body_colors() {
 }
 
 #[test]
+fn no_header_keeps_the_first_record_in_the_scrolling_data() {
+    for (suffix, sep) in [(".tsv", "\t"), (".csv", ",")] {
+        let mut file = NamedTempFile::with_suffix(suffix).unwrap();
+        writeln!(file, "Alice{sep}Paris").unwrap();
+        for n in 1..=12 {
+            writeln!(file, "Bob{n:02}{sep}London").unwrap();
+        }
+        let mut term = Terminal::start(flowless().args(["-p", "--no-header"]).arg(file.path()));
+        term.expect("lines 1–8/13");
+        assert!(term.parser.screen().contents().starts_with("Alice  Paris"));
+        term.key(b'j');
+        term.expect("lines 2–9/13");
+        assert!(term.parser.screen().contents().starts_with("Bob01  London"));
+        term.quit();
+    }
+}
+
+#[test]
 fn wide_tables_keep_columns_aligned_across_both_panes() {
     let mut file = NamedTempFile::with_suffix(".csv").unwrap();
     writeln!(file, "Row,Seconds,Marker,Notes").unwrap();
@@ -739,35 +757,59 @@ fn wide_tables_keep_columns_aligned_across_both_panes() {
 }
 
 #[test]
+fn search_case_flags_and_pattern_overrides() {
+    let mut file = NamedTempFile::new().unwrap();
+    write!(file, "CAT\ncat\nCat\n{}", "other\n".repeat(20)).unwrap();
+    for (flags, query, row) in [
+        ("-i", "cat", 1),
+        ("--ignore-case", "Cat", 3),
+        ("-I", "Cat", 1),
+        ("--IGNORE-CASE", r"\Ccat", 2),
+        ("-Ii", "Cat", 3),
+        ("-iI", "Cat", 1),
+    ] {
+        let mut term = Terminal::start(flowless().arg(flags).arg(file.path()));
+        term.expect("lines 1–8/23");
+        term.key(b'G');
+        term.expect("lines 16–23/23");
+        term.pty
+            .write_all(format!("/{query}\r").as_bytes())
+            .unwrap();
+        term.expect(&format!("lines {row}–{}/23", row + 7));
+        term.quit();
+    }
+}
+
+#[test]
 fn search_prompt_distinguishes_ctrl_h_backspace_and_backward_search() {
     let mut file = NamedTempFile::new().unwrap();
     for i in 1..=100 {
         writeln!(file, "line-{i:03}").unwrap();
     }
     let mut term = Terminal::start(flowless().arg(file.path()));
-    term.expect("1–8 / 100");
+    term.expect("lines 1–8/100");
     term.pty.write_all(b"/discard").unwrap();
     term.expect("/discard");
     term.key(8);
     term.key(b'x');
     term.expect("/discardx");
     term.key(3);
-    term.expect("1–8 / 100");
+    term.expect("lines 1–8/100");
     term.pty.write_all(b"/line-04x\x7f2\r").unwrap();
-    term.expect("42–49 / 100");
+    term.expect("lines 42–49/100");
     term.key(8);
     term.pty.write_all(b"?line-0[23]0\r").unwrap();
-    term.expect("30–37 / 100");
+    term.expect("lines 30–37/100");
     term.key(b'n');
-    term.expect("20–27 / 100");
+    term.expect("lines 20–27/100");
     term.key(b'N');
-    term.expect("30–37 / 100");
+    term.expect("lines 30–37/100");
     term.pty.write_all(b":h\t").unwrap();
     term.expect(":help");
     term.key(b'\r');
     term.expect("close help");
     term.key(b'q');
-    term.expect("30–37 / 100");
+    term.expect("lines 30–37/100");
     term.quit();
 }
 
@@ -805,13 +847,14 @@ fn pretty_tables_start_unwrapped_on_open_and_toggle() {
                 .starts_with("second")
         );
         term.key(b'S');
-        term.expect("1–3 / 3");
+        term.expect("lines 1–3/3   1 pane   ");
+        assert!(!term.parser.screen().contents().contains("S wrap"));
         term.key(b'P');
-        term.expect("1–4 / 4");
+        term.expect("lines 1–3/3   1 pane   :h help");
         term.key(b'P');
         term.expect("S wrap");
         term.key(b'P');
-        term.expect("1–4 / 4");
+        term.expect("lines 1–3/3   1 pane   :h help");
         assert!(!term.parser.screen().contents().contains("S wrap"));
         term.quit();
     }
@@ -842,8 +885,8 @@ fn one_long_json_line_pans_only_in_unwrapped_mode() {
     .unwrap();
     let len = file.as_file().metadata().unwrap().len();
     let mut term = Terminal::sized(flowless().arg("-S").arg(file.path()), ROWS, 240);
-    let first = format!("bytes 1–240 / {len}   1 pane");
-    let last = format!("bytes {}–{len} / {len}   1 pane", len - 239);
+    let first = format!("bytes 1–240/{len}   1 pane");
+    let last = format!("bytes {}–{len}/{len}   1 pane", len - 239);
     term.expect(&first);
     term.pty.write_all(b"Gbfj$").unwrap();
     term.expect(&last);
@@ -867,12 +910,9 @@ fn one_long_json_line_pans_only_in_unwrapped_mode() {
     assert!(term.parser.screen().contents().contains("START-FLOWLESS"));
     term.key(b'S');
     let screen = 119 * 16;
-    term.expect(&format!("bytes 1–{screen} / {len}   2 panes"));
+    term.expect(&format!("bytes 1–{screen}/{len}   2 panes"));
     term.pty.write_all(b"$\x1b[C0\x1b[DG").unwrap();
-    term.expect(&format!(
-        "bytes {}–{len} / {len}   2 panes",
-        len - screen + 1
-    ));
+    term.expect(&format!("bytes {}–{len}/{len}   2 panes", len - screen + 1));
     assert!(
         term.parser
             .screen()
@@ -882,10 +922,7 @@ fn one_long_json_line_pans_only_in_unwrapped_mode() {
     for i in 1..=20 {
         let end = len - i * screen;
         term.key(b'b');
-        term.expect(&format!(
-            "bytes {}–{end} / {len}   2 panes",
-            end - screen + 1
-        ));
+        term.expect(&format!("bytes {}–{end}/{len}   2 panes", end - screen + 1));
     }
     term.key(b'S');
     term.expect(&first);

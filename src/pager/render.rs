@@ -96,7 +96,6 @@ impl Pager {
             prompt.draw(frame, Rect::new(area.x, area.bottom() - 1, area.width, 1));
             return;
         }
-        let visible = self.visible_range();
         let unit = if self.panes == 1 { "pane" } else { "panes" };
         let status = Line::from(vec![
             if let Some(message) = &self.notice {
@@ -109,11 +108,10 @@ impl Pager {
             if let Some(location) = &self.location {
                 format!("  {location}   {} {unit}   ", self.panes)
             } else {
+                let (start, end) = self.visible_line_range();
                 format!(
-                    "  {}–{} / {}   {} {unit}   ",
-                    (visible.start + 1).min(visible.end),
-                    visible.end,
-                    self.rows.len(),
+                    "  lines {start}–{end}/{}   {} {unit}   ",
+                    self.document.lines.len(),
                     self.panes
                 )
             }

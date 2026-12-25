@@ -8,7 +8,10 @@ use crate::document::{
     Lines,
     SourceMap,
 };
-use regex::Regex;
+use regex::{
+    Regex,
+    RegexBuilder,
+};
 use std::{
     io,
     ops::Range,
@@ -18,6 +21,44 @@ use std::{
     },
 };
 use unicode_width::UnicodeWidthStr;
+
+#[derive(Clone, Copy, Default)]
+pub enum SearchCase {
+    #[default]
+    Sensitive,
+    Smart,
+    Ignore,
+}
+
+impl SearchCase {
+    pub(super) fn compile(mut self, pattern: &str) -> Result<Regex, regex::Error> {
+        // Consume escape pairs together so \\c still matches a literal \c.
+        let mut source = String::with_capacity(pattern.len());
+        let mut chars = pattern.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\'
+                && let Some(escaped) = chars.next()
+            {
+                match escaped {
+                    'c' => self = Self::Ignore,
+                    'C' => self = Self::Sensitive,
+                    _ => source.extend([ch, escaped]),
+                }
+            } else {
+                source.push(ch);
+            }
+        }
+
+        let insensitive = match self {
+            Self::Sensitive => false,
+            Self::Smart => !source.chars().any(char::is_uppercase),
+            Self::Ignore => true,
+        };
+        RegexBuilder::new(&source)
+            .case_insensitive(insensitive)
+            .build()
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Search {
@@ -177,7 +218,7 @@ impl Scan<'_> {
 impl Pager {
     pub(super) fn start_search(&mut self, pattern: String, backward: bool) {
         if !pattern.is_empty() {
-            match Regex::new(&pattern) {
+            match self.search_case.compile(&pattern) {
                 Ok(regex) => self.search.regex = Some(regex),
                 Err(error) => {
                     self.notice = Some(format!(

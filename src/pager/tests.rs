@@ -32,6 +32,23 @@ fn press(pager: &mut Pager, key: char) -> bool {
 }
 
 #[test]
+fn logical_lines_stay_stable_across_wrapping_and_resize() {
+    let mut pager = Pager::new(Text::from("abcdefghijklmnop\nlast"), Some(1));
+    pager.layout(Rect::new(0, 0, 4, 3));
+    assert_eq!(pager.visible_line_range(), (1, 1));
+    press(&mut pager, 'j');
+    assert_eq!(pager.top, 1);
+    assert_eq!(pager.visible_line_range(), (1, 1));
+    press(&mut pager, 'G');
+    assert_eq!(pager.visible_line_range(), (1, 2));
+
+    pager.layout(Rect::new(0, 0, 40, 3));
+    assert_eq!(pager.visible_line_range(), (1, 2));
+    pager.update(DocumentUpdate::default());
+    assert_eq!(pager.visible_line_range(), (0, 0));
+}
+
+#[test]
 fn row_steps_move_all_three_panes_in_lockstep() {
     let mut pager = numbered();
     let mut screen = Terminal::new(TestBackend::new(32, 11)).unwrap();
@@ -382,8 +399,8 @@ fn scrolling_past_either_edge_keeps_one_real_row_across_three_panes() {
     let mut screen = Terminal::new(TestBackend::new(62, 4)).unwrap();
     screen.draw(|f| pager.draw(f)).unwrap();
     for (jump, step, position, value, range) in [
-        ('g', 'K', 8, "1", "1–1 / 100"),
-        ('G', 'J', 0, "100", "100–100 / 100"),
+        ('g', 'K', 8, "1", "lines 1–1/100"),
+        ('G', 'J', 0, "100", "lines 100–100/100"),
     ] {
         press(&mut pager, jump);
         for _ in 0..12 {
@@ -706,6 +723,7 @@ mod mouse {
         );
         let mut screen = Terminal::new(TestBackend::new(41, 7)).unwrap();
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(pager.visible_line_range(), (1, 9));
         assert_eq!(pager.capacity(), 8);
         for x in [0, 21] {
             assert_eq!(frame.buffer[(x, 0)].symbol(), "I");
@@ -725,6 +743,7 @@ mod mouse {
         press(&mut pager, 'j');
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         assert_eq!(pager.capacity(), 8);
+        assert_eq!(pager.visible_line_range(), (3, 10));
         assert_eq!(frame.buffer[(2, 2)].symbol(), "2");
         assert_eq!(frame.buffer[(23, 2)].symbol(), "6");
         for x in [0, 21] {
@@ -1277,7 +1296,15 @@ fn table_arrows_snap_to_field_edges_and_stop_at_both_ends() {
         pager.set_chop(true);
         pager.update(
             Decoder::new(ColorMode::Never)
-                .view(data.as_bytes(), true, Settings { format, indent: 3 })
+                .view(
+                    data.as_bytes(),
+                    true,
+                    Settings {
+                        format,
+                        indent: 3,
+                        ..Default::default()
+                    },
+                )
                 .unwrap()
                 .unwrap(),
         );
@@ -1327,6 +1354,49 @@ mod searching {
         let hit = p.search.current.unwrap();
         (hit.line, hit.byte)
     }
+    #[test]
+    fn case_overrides_apply_to_one_pattern_and_survive_repeats() {
+        let mut p = Pager::new(Text::from("DOG dog Dog"), Some(1));
+        p.layout(Rect::new(0, 0, 40, 6));
+        assert_eq!(find(&mut p, r"/dog\c"), (0, 0));
+        assert_eq!(find(&mut p, "n"), (0, 4));
+        assert_eq!(find(&mut p, "N"), (0, 0));
+        assert_eq!(p.search.history, [r"dog\c"]);
+        assert_eq!(p.search.highlights(0, "DOG dog Dog").len(), 3);
+        assert_eq!(find(&mut p, "/dog"), (0, 4));
+
+        p.search_case = SearchCase::Ignore;
+        assert_eq!(find(&mut p, r"?\Cdog"), (0, 4));
+        assert_eq!(p.search.highlights(0, "DOG dog Dog").len(), 1);
+        assert_eq!(find(&mut p, "?DOG"), (0, 8));
+    }
+
+    #[test]
+    fn case_modifiers_preserve_regex_escapes_and_local_flags() {
+        use SearchCase::*;
+        for (mode, pattern, input, expected) in [
+            (Smart, "é", "É", true),
+            (Smart, "É", "é", false),
+            (Smart, r"\cÉ", "é", true),
+            (Smart, r"dog\C", "DOG", false),
+            (Sensitive, r"\\cat", r"\cat", true),
+            (Sensitive, r"\\cat", r"\CAT", false),
+            (Sensitive, r"\\\cat", r"\AT", true),
+            (Sensitive, r"\cdo\Cg", "DOG", false),
+            (Sensitive, r"\Cdo\cg", "DOG", true),
+            (Sensitive, r"\c\bcat\d+", "CAT3", true),
+            (Ignore, r"(?-i:cat)", "CAT", false),
+            (Sensitive, r"(?i:cat)", "CAT", true),
+        ] {
+            assert_eq!(
+                mode.compile(pattern).unwrap().is_match(input),
+                expected,
+                "{pattern}"
+            );
+        }
+        assert!(Sensitive.compile("cat\\").is_err());
+    }
+
     #[test]
     fn directions_repeats_wrap_and_clear() {
         let mut p = Pager::new(Text::from("cat CAT\ncow\ncat"), Some(1));
@@ -1542,7 +1612,7 @@ fn end_accounts_for_the_pinned_header_and_preserves_field_navigation() {
                 true,
                 Settings {
                     format: Format::Csv,
-                    indent: 2,
+                    ..Default::default()
                 },
             )
             .unwrap()

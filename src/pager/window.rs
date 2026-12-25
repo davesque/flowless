@@ -422,7 +422,7 @@ impl Window {
             .and_then(|r| pager.visible_bytes(r))
             .map_or(last.end.offset, |r| r.end);
         pager.location = Some(format!(
-            "bytes {}–{} / {}",
+            "bytes {}–{}/{}",
             (start + 1).min(stop),
             stop,
             self.cache.len

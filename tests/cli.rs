@@ -87,11 +87,9 @@ fn only_no_color_strips_redirected_ansi() {
 fn language_options_are_validated() {
     let languages = run(&["--list-languages"]);
     assert!(languages.status.success());
-    assert!(
-        String::from_utf8(languages.stdout)
-            .unwrap()
-            .contains("Rust\trs")
-    );
+    let list = String::from_utf8(languages.stdout).unwrap();
+    assert!(list.starts_with("Language\tExtensions\nPlain Text\ttxt\n"));
+    assert!(list.contains("Rust\trs"));
     for args in [
         &["-l", "not-a-real-language"][..],
         &["-l", "py", "--diff"],

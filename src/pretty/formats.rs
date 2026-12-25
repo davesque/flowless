@@ -112,6 +112,7 @@ impl Format {
 pub struct Settings {
     pub format: Format,
     pub indent: usize,
+    pub detect_header: bool,
 }
 
 impl Default for Settings {
@@ -119,6 +120,7 @@ impl Default for Settings {
         Self {
             format: Format::Json,
             indent: usize::from(super::DEFAULT_INDENT),
+            detect_header: true,
         }
     }
 }
@@ -201,9 +203,13 @@ mod tests {
     }
 
     fn render(format: Format, source: &str, indent: usize) -> String {
-        let bytes = Settings { format, indent }
-            .render(source.as_bytes())
-            .unwrap();
+        let bytes = Settings {
+            format,
+            indent,
+            ..Default::default()
+        }
+        .render(source.as_bytes())
+        .unwrap();
         String::from_utf8(bytes).unwrap()
     }
 
@@ -289,9 +295,12 @@ mod tests {
             (Format::Xml, "<x></y>"),
         ] {
             assert!(
-                Settings { format, indent: 2 }
-                    .render(input.as_bytes())
-                    .is_none(),
+                Settings {
+                    format,
+                    ..Default::default()
+                }
+                .render(input.as_bytes())
+                .is_none(),
                 "{format:?}"
             );
         }
@@ -299,7 +308,7 @@ mod tests {
         assert!(
             Settings {
                 format: Format::Xml,
-                indent: 2
+                ..Default::default()
             }
             .render(deep.as_bytes())
             .is_none()
@@ -308,7 +317,7 @@ mod tests {
         assert!(
             Settings {
                 format: Format::Csv,
-                indent: 2
+                ..Default::default()
             }
             .render(wide.as_bytes())
             .is_none()

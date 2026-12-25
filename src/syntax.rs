@@ -51,6 +51,7 @@ pub fn language(token: &str) -> Result<Language, String> {
 }
 
 pub fn list(mut output: impl io::Write) -> io::Result<()> {
+    writeln!(output, "Language\tExtensions")?;
     for syntax in SYNTAXES.syntaxes() {
         writeln!(
             output,

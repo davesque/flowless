@@ -1,5 +1,6 @@
 use crate::{
     decoder::ColorMode,
+    pager::SearchCase,
     pretty::{
         self,
         Format,
@@ -52,6 +53,19 @@ pub struct Options {
     #[arg(short = 'S', long, help_heading = "Display")]
     pub chop_long_lines: bool,
 
+    /// Ignore case unless the search pattern contains uppercase letters
+    #[arg(
+        short = 'i',
+        long,
+        overrides_with = "always_ignore_case",
+        help_heading = "Search"
+    )]
+    ignore_case: bool,
+
+    /// Ignore case even when the search pattern contains uppercase letters
+    #[arg(short = 'I', long = "IGNORE-CASE", help_heading = "Search")]
+    always_ignore_case: bool,
+
     /// Pretty-print by extension (stdin defaults to JSON)
     /// CSV and TSV start with wrapping off
     #[arg(
@@ -63,8 +77,12 @@ pub struct Options {
     )]
     pretty: bool,
 
-    #[arg(long, value_enum, help = "Pretty-print as the specified format\n", conflicts_with_all = ["diff", "jsonl"], help_heading = "Pretty printing")]
+    #[arg(short = 'f', long, value_enum, help = "Pretty-print as the specified format\n", conflicts_with_all = ["diff", "jsonl"], help_heading = "Pretty printing")]
     format: Option<Format>,
+
+    /// Treat the first CSV or TSV row as data
+    #[arg(long, help_heading = "Pretty printing")]
+    no_header: bool,
 
     /// Spaces per level or table column gap (1–16)
     #[arg(long, default_value_t=pretty::DEFAULT_INDENT, value_parser=clap::value_parser!(u8).range(1..=16), help_heading = "Pretty printing")]
@@ -131,6 +149,16 @@ impl Options {
         }))
     }
 
+    pub fn search_case(&self) -> SearchCase {
+        if self.always_ignore_case {
+            SearchCase::Ignore
+        } else if self.ignore_case {
+            SearchCase::Smart
+        } else {
+            SearchCase::Sensitive
+        }
+    }
+
     pub fn color_mode(&self) -> ColorMode {
         if self.preserve_color {
             ColorMode::Preserve
@@ -153,6 +181,7 @@ impl Options {
         Settings {
             format,
             indent: usize::from(self.indent),
+            detect_header: !self.no_header,
         }
     }
 
@@ -189,6 +218,18 @@ mod tests {
     fn parse(input: &[u8], options: &Options) -> ratatui::text::Text<'static> {
         let mut decoder = Decoder::new(options.color_mode()).with_syntax(options.syntax());
         decoder.refresh(input).unwrap().unwrap().text.as_text()
+    }
+
+    #[test]
+    fn format_and_follow_short_flags_are_independent() {
+        let options = Options::parse_from(["flowless", "-f", "tsv"]);
+        assert_eq!(options.settings().format, Format::Tsv);
+        assert!(options.pretty_enabled());
+        assert!(!options.follow);
+
+        let options = Options::parse_from(["flowless", "-F", "-f", "jsonl"]);
+        assert!(options.follow);
+        assert_eq!(options.settings().format, Format::Jsonl);
     }
 
     #[test]

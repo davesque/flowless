@@ -45,9 +45,7 @@ pub(super) struct Row {
 impl Pager {
     pub fn visible_lines(&mut self, area: Rect) -> usize {
         self.layout(area);
-        self.rows[self.visible_range()]
-            .last()
-            .map_or(0, |row| row.source + 1)
+        self.visible_line_range().1
     }
 
     // Rewrap only the rows whose colors changed. Their source positions and

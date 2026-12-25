@@ -43,6 +43,7 @@ const BROWSE: &[Section] = &[
         bindings: &[
             ("/ or ?", "Search forward / back by regex"),
             ("n / N", "Repeat / reverse search"),
+            (r"\c / \C", "Ignore / match case in pattern"),
             ("Esc, Ctrl+H", "Hide highlights, keep pattern"),
             ("Esc, Ctrl+C", "Cancel prompt or search"),
         ],
@@ -132,12 +133,22 @@ pub(super) fn draw(frame: &mut Frame, scroll: &mut usize) {
     } else {
         area.width
     };
-    let columns = if split {
+    let mut columns = if split {
         let width = usize::from(width);
         vec![lines(BROWSE.iter(), width), lines(TOOLS.iter(), width)]
     } else {
         vec![lines(BROWSE.iter().chain(TOOLS), area.width as usize)]
     };
+    // Omit section gaps when that avoids scrolling the help panel.
+    if columns.iter().any(|column| column.len() > height)
+        && columns
+            .iter()
+            .all(|column| column.iter().filter(|line| !line.spans.is_empty()).count() <= height)
+    {
+        for column in &mut columns {
+            column.retain(|line| !line.spans.is_empty());
+        }
+    }
     let count = columns.iter().map(Vec::len).max().unwrap_or_default();
     *scroll = (*scroll).min(count.saturating_sub(height));
 

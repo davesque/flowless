@@ -75,6 +75,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
         options.panes.map(NonZeroU16::get),
     );
     pager.set_chop(options.chop_long_lines);
+    pager.search_case = options.search_case();
     pager.following = options.follow;
     pager.format = options.settings().format;
     pager.set_pretty(options.pretty_enabled());

@@ -118,6 +118,7 @@ impl Table {
             if count == 0 {
                 columns.resize_with(record.len(), Column::default);
                 header = first
+                    && settings.detect_header
                     && record
                         .iter()
                         .all(|s| !s.is_empty() && !boolean(s) && s.parse::<f64>().is_err());
