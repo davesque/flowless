@@ -52,14 +52,6 @@ pub struct Options {
     #[arg(short = 'S', long, help_heading = "Display")]
     pub chop_long_lines: bool,
 
-    /// Scroll the first row to the bottom right
-    #[arg(long, help_heading = "Display")]
-    pub scroll_past_start: bool,
-
-    /// Scroll the last row to the top left
-    #[arg(long, help_heading = "Display")]
-    pub scroll_past_end: bool,
-
     /// Pretty-print by extension (stdin defaults to JSON)
     /// CSV and TSV start with wrapping off
     #[arg(

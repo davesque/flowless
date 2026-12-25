@@ -126,7 +126,7 @@ impl Pager {
         if self.following {
             self.top = self.end();
         } else {
-            if !past_end && !self.scroll_past_end {
+            if !past_end {
                 self.top = self.top.min(self.end());
             }
             self.clamp_top();

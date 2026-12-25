@@ -335,36 +335,26 @@ fn syntax_stream_matches_a_single_read() {
 }
 
 #[test]
-fn scroll_limits_are_independent_of_home_and_end() {
-    for (start, end) in [(false, false), (true, false), (false, true), (true, true)] {
-        let mut pager = numbered();
-        pager.scroll_past_start = start;
-        pager.scroll_past_end = end;
-        pager.layout(Rect::new(0, 0, 32, 11));
-        assert_eq!(pager.top, 0);
-        press(&mut pager, 'b');
-        assert_eq!(pager.top, if start { -29 } else { 0 });
-        press(&mut pager, 'g');
-        assert_eq!(pager.top, 0);
-        press(&mut pager, 'G');
-        assert_eq!(pager.top, 70);
-        press(&mut pager, 'f');
-        assert_eq!(pager.top, if end { 99 } else { 70 });
-        press(&mut pager, 'G');
-        assert_eq!(pager.top, 70);
+fn screen_and_pane_steps_stop_at_file_edges() {
+    let mut pager = numbered();
+    pager.layout(Rect::new(0, 0, 32, 11));
+    for (jump, keys, top) in [('g', "buh", 0), ('G', "fdl", 70)] {
+        press(&mut pager, jump);
+        for key in keys.chars() {
+            press(&mut pager, key);
+            assert_eq!(pager.top, top, "after {key}");
+        }
     }
 }
 
 #[test]
 fn scrolling_past_either_edge_keeps_one_real_row_across_three_panes() {
     let mut pager = numbered();
-    pager.scroll_past_start = true;
-    pager.scroll_past_end = true;
     let mut screen = Terminal::new(TestBackend::new(62, 4)).unwrap();
     screen.draw(|f| pager.draw(f)).unwrap();
     for (jump, step, position, value, range) in [
-        ('g', 'k', 8, "1", "1–1 / 100"),
-        ('G', 'j', 0, "100", "100–100 / 100"),
+        ('g', 'K', 8, "1", "1–1 / 100"),
+        ('G', 'J', 0, "100", "100–100 / 100"),
     ] {
         press(&mut pager, jump);
         for _ in 0..12 {
@@ -386,27 +376,26 @@ fn scrolling_past_either_edge_keeps_one_real_row_across_three_panes() {
 #[test]
 fn padding_survives_reflow_and_is_clamped_on_resize_and_truncation() {
     let mut pager = Pager::new(Text::from("abcdefghij\nlast"), Some(1));
-    pager.scroll_past_start = true;
-    pager.scroll_past_end = true;
     pager.layout(Rect::new(0, 0, 4, 9));
-    press(&mut pager, 'b');
+    press(&mut pager, 'Y');
+    press(&mut pager, 'Y');
     assert_eq!(pager.top, -7);
     pager.layout(Rect::new(0, 0, 5, 4));
     assert_eq!(pager.top, -2);
     assert_eq!(pager.visible().count(), 1);
     press(&mut pager, 'G');
     assert_eq!(pager.top, 0);
-    press(&mut pager, 'f');
+    press(&mut pager, 'E');
     assert_eq!(pager.top, 2);
     assert_eq!(pager.visible().next().unwrap().line.to_string(), "last");
     press(&mut pager, 'F');
     assert!(pager.following);
     assert_eq!(pager.top, 0);
-    press(&mut pager, 'j');
+    press(&mut pager, 'J');
     assert!(!pager.following);
     pager.update(DocumentUpdate::default());
     pager.layout(Rect::new(0, 0, 5, 4));
-    press(&mut pager, 'b');
+    press(&mut pager, 'K');
     assert_eq!(pager.top, 0);
     assert_eq!(pager.visible().count(), 0);
 }

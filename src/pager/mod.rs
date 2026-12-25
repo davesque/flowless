@@ -38,8 +38,6 @@ pub struct Pager {
     width: u16,
     // Negative positions leave space before the first display row.
     top: isize,
-    pub scroll_past_start: bool,
-    pub scroll_past_end: bool,
     pub following: bool,
     pub pretty: bool,
     pub formatted: bool,
@@ -74,8 +72,6 @@ impl Pager {
             height: 1,
             width: 0,
             top: 0,
-            scroll_past_start: false,
-            scroll_past_end: false,
             following: false,
             pretty: false,
             formatted: false,
@@ -187,16 +183,6 @@ impl Pager {
             self.top
                 .clamp(1 - self.capacity(), self.rows.len() as isize - 1)
         };
-    }
-
-    // Ordinary movement can return from an uppercase step one row at a time.
-    fn limit_scroll(&mut self, previous: isize) {
-        if !self.scroll_past_start {
-            self.top = self.top.max(previous.min(0));
-        }
-        if !self.scroll_past_end {
-            self.top = self.top.min(previous.max(self.end()));
-        }
     }
 
     pub fn set_pretty(&mut self, enabled: bool) {
@@ -380,7 +366,8 @@ impl Pager {
             _ => {}
         }
         if !matches!(key.code, KeyCode::Char('J' | 'K' | 'E' | 'Y')) {
-            self.limit_scroll(previous);
+            // Outside the file, ordinary steps can move back in but no farther out.
+            self.top = self.top.clamp(previous.min(0), previous.max(self.end()));
         }
         self.clamp_top();
         if self.top < previous || self.top > self.end() {

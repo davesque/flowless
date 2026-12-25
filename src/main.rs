@@ -78,8 +78,6 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
     pager.following = options.follow;
     pager.format = options.settings().format;
     pager.set_pretty(options.pretty_enabled());
-    pager.scroll_past_start = options.scroll_past_start;
-    pager.scroll_past_end = options.scroll_past_end;
     let mode = options.color_mode();
     if mode == ColorMode::Never {
         pager.monochrome = true;

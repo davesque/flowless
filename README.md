@@ -107,30 +107,18 @@ spaces stay out of the clipboard.
 Flowless uses `pbcopy` on macOS, `clip.exe` on Windows, `wl-copy` on
 Wayland, and `xclip` on X11. The status bar shows whether the copy succeeded.
 
-Each wheel step scrolls one display row. You can scroll past either
-end without enabling any options. Scrolling pauses follow mode.
+Each wheel step scrolls one display row, even past either end of the file.
+Scrolling pauses follow mode.
 
 ## Position code near the start or end
 
-Press `G` then `E` to leave five rows below the file, or `g` then `Y` to leave
-five rows above it. Use `J` and `K` for single rows. These uppercase
-keys work without any options.
+Press `G` then `E` to leave up to five extra rows below the file, or `g`
+then `Y` to leave space above it. Use `J` and `K` or the mouse wheel to
+adjust the position one row at a time. At least one row of text stays
+visible. Each `~` marks a row outside the file and does not count toward
+the row numbers.
 
-To let ordinary scrolling cross the file edges too, enable either option
-or combine them. Both are off by default.
-
-```bash
-flowless --scroll-past-start --scroll-past-end src/main.rs
-```
-
-With `--scroll-past-start`, press `g` then `b` to put the first row at the
-bottom of the last pane.
-With `--scroll-past-end`, press `G` then `f` to put the last row at the top
-of the first pane. A `~` marks each row outside the file as you scroll
-past either edge.
-
-Use `j` and `k` to adjust the position one display row at a time. The
-markers never count toward the row numbers. Press `g` or `G` to return
+Ordinary movement keys stop at the file edges. Press `g` or `G` to return
 to the usual first or last screen.
 
 ## Follow a log
