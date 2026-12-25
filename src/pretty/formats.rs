@@ -110,7 +110,7 @@ impl Settings {
         if self.format.whole() {
             2 * 1024 * 1024
         } else {
-            crate::pager::window::LIMIT
+            crate::document::cache::LIMIT
         }
     }
 

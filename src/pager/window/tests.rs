@@ -1,7 +1,15 @@
 use super::*;
 use crate::pager::KeyCode;
 use crate::pretty::Format;
+use crate::{
+    document::cache::{
+        LIMIT,
+        MAX_LINE,
+    },
+    pretty::Context,
+};
 use ratatui::text::Text;
+use std::collections::VecDeque;
 use std::io::Write;
 use tempfile::tempfile;
 
@@ -43,7 +51,7 @@ fn scrolling_in_both_directions_evicts_pages_without_losing_rows() {
                 pager.visible().next().unwrap().line.to_string(),
                 format!("row {expected:05}")
             );
-            assert!(window.pages.len() <= 4);
+            assert!(window.cache.pages().len() <= 4);
         }
     }
 }
@@ -54,15 +62,15 @@ fn checkpointed_json_matches_whole_file_from_either_direction() {
     let data = format!(r#"{{"list":[{}]}}"#, vec![item; 1400].join(","));
     let expected = pretty::json(data.as_bytes(), 2).unwrap();
     let mut window = fixture(data.as_bytes(), false);
-    window.pretty = true;
+    window.cache.pretty = true;
     for back in [false, true] {
         let mut edge = Edge {
-            offset: if back { window.len } else { 0 },
+            offset: if back { window.cache.len } else { 0 },
             ..Edge::default()
         };
         let mut chunks = VecDeque::new();
-        while edge.offset != if back { 0 } else { window.len } {
-            let (next, bytes) = window.read(edge, back).unwrap();
+        while edge.offset != if back { 0 } else { window.cache.len } {
+            let (next, bytes) = window.cache.read(edge, back).unwrap();
             assert_ne!(next.offset, edge.offset);
             if back {
                 chunks.push_front(pretty::fragment(&bytes, next.context, 2).unwrap());
@@ -84,7 +92,7 @@ fn raw_and_pretty_jump_to_eof_then_follow_truncation() {
     let mut window = fixture(data.as_bytes(), false);
     let mut pager = Pager::new(Text::default(), None);
     page(&mut window, &mut pager);
-    assert!(window.pages.back().unwrap().end.offset < window.len);
+    assert!(window.cache.pages().back().unwrap().end.offset < window.cache.len);
     pager.handle(KeyCode::Char('P').into());
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[0].line.to_string(), "[");
@@ -100,11 +108,11 @@ fn raw_and_pretty_jump_to_eof_then_follow_truncation() {
     assert_eq!(pager.rows[0].line.to_string(), "[");
     pager.handle(KeyCode::Char('F').into());
     page(&mut window, &mut pager);
-    window.file.set_len(0).unwrap();
+    window.cache.file().set_len(0).unwrap();
     page(&mut window, &mut pager);
     assert!(pager.rows.is_empty());
-    window.file.rewind().unwrap();
-    window.file.write_all(b"[42]").unwrap();
+    window.cache.file().rewind().unwrap();
+    window.cache.file().write_all(b"[42]").unwrap();
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[1].line.to_string(), "  42");
 }
@@ -190,7 +198,7 @@ fn oversized_lines_in_chop_mode_still_fill_the_screen_from_the_end() {
     pager.handle(KeyCode::End.into());
     window.sync(&mut pager, Rect::new(0, 0, 30, 5)).unwrap();
     assert_eq!(pager.visible().count(), 4);
-    assert!(window.pages.len() > 4);
+    assert!(window.cache.pages().len() > 4);
 }
 
 #[test]
@@ -201,13 +209,14 @@ fn seams_avoid_escapes_and_keep_raw_json_line_context() {
         "z".repeat(BLOCK - 4)
     );
     let mut window = fixture(data.as_bytes(), false);
-    let (first, bytes) = window.read(Edge::default(), false).unwrap();
+    let (first, bytes) = window.cache.read(Edge::default(), false).unwrap();
     assert!(!bytes.ends_with(b"\\"));
-    let (next, bytes) = window.read(first, false).unwrap();
+    let (next, bytes) = window.cache.read(first, false).unwrap();
     assert!(!bytes.is_empty());
     let mut offset = data.find("\\\"").unwrap() as u64 + BLOCK as u64 + 1;
-    while offset <= window.len {
+    while offset <= window.cache.len {
         let (prev, chunk) = window
+            .cache
             .read(
                 Edge {
                     offset,
@@ -222,7 +231,7 @@ fn seams_avoid_escapes_and_keep_raw_json_line_context() {
     }
     assert!(next.offset > first.offset);
     let mut window = fixture(&b"[1,\n2]\n".repeat(2000), false);
-    let (_, raw) = window.read(Edge::default(), false).unwrap();
+    let (_, raw) = window.cache.read(Edge::default(), false).unwrap();
     assert!(raw.ends_with(b"\n"));
 }
 
@@ -236,9 +245,10 @@ fn invisible_blocks_and_escape_runs_still_make_progress() {
     let data = format!("[\"{}\"]", "\\\\".repeat(BLOCK));
     let mut window = fixture(data.as_bytes(), false);
     let (_, chunk) = window
+        .cache
         .read(
             Edge {
-                offset: window.len - 2,
+                offset: window.cache.len - 2,
                 ..Edge::default()
             },
             true,
@@ -253,11 +263,11 @@ fn giant_utf8_lines_are_bounded_and_lossless() {
     let mut window = fixture(input.as_bytes(), false);
     for back in [true, false] {
         let mut edge = Edge {
-            offset: if back { window.len } else { 0 },
+            offset: if back { window.cache.len } else { 0 },
             ..Edge::default()
         };
-        while edge.offset != if back { 0 } else { window.len } {
-            let (next, data) = window.read(edge, back).unwrap();
+        while edge.offset != if back { 0 } else { window.cache.len } {
+            let (next, data) = window.cache.read(edge, back).unwrap();
             assert!(data.len() <= MAX_LINE);
             assert!(std::str::from_utf8(&data).is_ok());
             let i = next.offset.min(edge.offset) as usize;
@@ -270,10 +280,10 @@ fn giant_utf8_lines_are_bounded_and_lossless() {
 // Check both the size and the contents of the live cache. Raw mode must
 // recover every byte in these single-line fixtures, even after a bad seek.
 fn check_cache(window: &Window, pager: &Pager, input: &[u8]) {
-    let first = window.pages.front().unwrap().start;
+    let first = window.cache.pages().front().unwrap().start;
     let mut edge = first;
     let mut lines = 0;
-    for page in &window.pages {
+    for page in window.cache.pages() {
         assert_eq!(page.start, edge);
         assert!((1..=BLOCK as u64).contains(&(page.end.offset - edge.offset)));
         assert!(page.lines > 0);
@@ -282,7 +292,7 @@ fn check_cache(window: &Window, pager: &Pager, input: &[u8]) {
     }
     assert_eq!(lines, pager.document.lines.len());
     assert!(pager.visible().next().is_some());
-    assert!(window.pages.len() <= 4 + 3 * pager.capacity() as usize);
+    assert!(window.cache.pages().len() <= 4 + 3 * pager.capacity() as usize);
     let source = &input[first.offset as usize..edge.offset as usize];
     let text = pager
         .document
@@ -320,17 +330,17 @@ fn damaged_boundaries_make_progress_and_preserve_bytes_in_both_directions() {
                 let mut bytes = original.as_bytes().to_vec();
                 bytes[at..at + damage.len()].copy_from_slice(damage);
                 let mut window = fixture(&bytes, false);
-                window.pretty = true;
+                window.cache.pretty = true;
                 let mut edge = Edge {
-                    offset: if back { window.len } else { 0 },
+                    offset: if back { window.cache.len } else { 0 },
                     ..Edge::default()
                 };
-                let target = if back { 0 } else { window.len };
+                let target = if back { 0 } else { window.cache.len };
                 for _ in 0..32 {
                     if edge.offset == target {
                         break;
                     }
-                    let (next, chunk) = window.read(edge, back).unwrap();
+                    let (next, chunk) = window.cache.read(edge, back).unwrap();
                     assert_eq!(next.offset.abs_diff(edge.offset), chunk.len() as u64);
                     assert!(next.offset.abs_diff(target) < edge.offset.abs_diff(target));
                     let start = edge.offset.min(next.offset) as usize;
@@ -367,27 +377,31 @@ fn damaged_context_is_discarded_on_jump_and_file_replacement() {
         page(&mut window, &mut pager);
         check_cache(&window, &pager, data.as_bytes());
     }
-    assert!(window.pages.front().unwrap().start.offset > 0);
+    assert!(window.cache.pages().front().unwrap().start.offset > 0);
     for key in ['G', 'g', 'F'] {
         pager.handle(KeyCode::Char(key).into());
         page(&mut window, &mut pager);
         check_cache(&window, &pager, data.as_bytes());
         if key == 'g' {
-            assert_eq!(window.pages.front().unwrap().start, Edge::default());
+            assert_eq!(window.cache.pages().front().unwrap().start, Edge::default());
             assert_eq!(pager.rows[1].line.to_string(), r#"  "start": 1,"#);
         } else {
             assert_eq!(
-                window.pages.back().unwrap().end,
+                window.cache.pages().back().unwrap().end,
                 Edge {
-                    offset: window.len,
+                    offset: window.cache.len,
                     ..Edge::default()
                 }
             );
         }
     }
-    window.file.set_len(0).unwrap();
-    window.file.rewind().unwrap();
-    window.file.write_all(br#"{"restored":[42]}"#).unwrap();
+    window.cache.file().set_len(0).unwrap();
+    window.cache.file().rewind().unwrap();
+    window
+        .cache
+        .file()
+        .write_all(br#"{"restored":[42]}"#)
+        .unwrap();
     page(&mut window, &mut pager);
     assert_eq!(pager.rows[2].line.to_string(), "    42");
 }
@@ -440,9 +454,12 @@ mod generated {
             page(&mut window, &mut pager);
             check_cache(&window, &pager, data.as_bytes());
             if key == KeyCode::End {
-                assert_eq!(window.pages.back().unwrap().end.offset, window.len);
+                assert_eq!(
+                    window.cache.pages().back().unwrap().end.offset,
+                    window.cache.len
+                );
             } else {
-                assert_eq!(window.pages.front().unwrap().start.offset, 0);
+                assert_eq!(window.cache.pages().front().unwrap().start.offset, 0);
             }
         }
     }
@@ -512,7 +529,7 @@ fn patch_pages_carry_syntax_forward_and_recover_headers_after_a_jump() {
     page(&mut window, &mut pager);
     let first = pager.document.lines[4].clone();
     assert!(first.spans[1].style.fg.is_some());
-    let edge = window.pages.back().unwrap().end;
+    let edge = window.cache.pages().back().unwrap().end;
     window.load(edge, false, &mut pager).unwrap();
     assert_eq!(pager.document.lines.len(), 904);
     assert_eq!(pager.document.lines.last(), Some(&first));
@@ -531,7 +548,7 @@ fn patch_jump_in_a_huge_hunk_keeps_change_colors_without_scanning_the_file() {
     let mut pager = Pager::new(Text::default(), Some(1));
     pager.jump = Some(true);
     page(&mut window, &mut pager);
-    assert!(window.pages.front().unwrap().start.offset > LIMIT);
+    assert!(window.cache.pages().front().unwrap().start.offset > LIMIT);
     assert!(
         pager
             .document
@@ -561,10 +578,10 @@ fn table_maps_follow_page_boundaries_eviction_and_prepend() {
     pager.pretty = true;
     page(&mut window, &mut pager);
     for _ in 0..6 {
-        let edge = window.pages.back().unwrap().end;
+        let edge = window.cache.pages().back().unwrap().end;
         window.load(edge, false, &mut pager).unwrap();
     }
-    let split = window.pages.front().unwrap().lines;
+    let split = window.cache.pages().front().unwrap().lines;
     pager.top = split as isize - 1;
     for (kind, column, row) in [(Down(Left), 0, 0), (Up(Left), 12, 1)] {
         pager.mouse(
@@ -588,7 +605,7 @@ fn table_maps_follow_page_boundaries_eviction_and_prepend() {
     );
     pager.top = pager.end();
     window.trim(&mut pager);
-    assert!(window.pages.front().unwrap().start.offset > 0);
+    assert!(window.cache.pages().front().unwrap().start.offset > 0);
     pager.top = 0;
     page(&mut window, &mut pager);
 
@@ -629,7 +646,7 @@ fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
         );
     }
     pager.top = 2;
-    let edge = window.pages.back().unwrap().end;
+    let edge = window.cache.pages().back().unwrap().end;
     window.load(edge, false, &mut pager).unwrap();
     assert_eq!(pager.top, 2);
     assert_eq!(pager.document.lines[1].to_string(), "x       1     keep");
@@ -656,9 +673,9 @@ fn tsv_open_at_end_uses_header_widths_and_resets_after_truncation() {
     pager.following = true;
     page(&mut window, &mut pager);
     assert!(pager.visible().all(|r| r.line.to_string() == "      1  a"));
-    window.file.set_len(0).unwrap();
-    window.file.rewind().unwrap();
-    window.file.write_all(b"N\tName\n2\tb\n").unwrap();
+    window.cache.file().set_len(0).unwrap();
+    window.cache.file().rewind().unwrap();
+    window.cache.file().write_all(b"N\tName\n2\tb\n").unwrap();
     page(&mut window, &mut pager);
     assert_eq!(pager.document.lines[1].to_string(), "2  b");
 }
@@ -700,9 +717,9 @@ fn table_layout_changes_preserve_records_and_raw_toggle() {
             .unwrap()
             .to_owned();
         assert!(original.contains("\"line one\nsecond \"\"line\"\"\""));
-        while window.pages.back().unwrap().end.offset < window.len {
+        while window.cache.pages().back().unwrap().end.offset < window.cache.len {
             window
-                .load(window.pages.back().unwrap().end, false, &mut pager)
+                .load(window.cache.pages().back().unwrap().end, false, &mut pager)
                 .unwrap();
         }
         assert_eq!(pager.document.lines.len(), 500);
@@ -739,7 +756,7 @@ fn benchmark_table() {
         let mut initial = Vec::new();
         let mut growth = Vec::new();
         for _ in 0..21 {
-            window.pages.clear();
+            window.cache.clear();
             window.table = Default::default();
             let mut pager = Pager::new(Text::default(), Some(1));
             pager.pretty = true;
@@ -747,11 +764,11 @@ fn benchmark_table() {
             let start = Instant::now();
             page(&mut window, &mut pager);
             initial.push(start.elapsed());
-            while window.pages.back().unwrap().end.offset < window.len {
-                let edge = window.pages.back().unwrap().end;
+            while window.cache.pages().back().unwrap().end.offset < window.cache.len {
+                let edge = window.cache.pages().back().unwrap().end;
                 let start = Instant::now();
                 window.load(edge, false, &mut pager).unwrap();
-                if window.pages.back().unwrap().end.offset == window.len {
+                if window.cache.pages().back().unwrap().end.offset == window.cache.len {
                     growth.push(start.elapsed());
                 }
             }

@@ -1,4 +1,5 @@
 //! Each logical line owns its mapping, even when adjacent pages fall back to plain text.
+pub mod cache;
 use crate::pretty::TableRow;
 use ratatui::text::{
     Line,
@@ -10,7 +11,7 @@ use std::ops::{
 };
 
 #[derive(Default, Debug, PartialEq, Clone)]
-pub struct Document {
+pub struct Lines {
     pub lines: Vec<DocumentLine>,
 }
 
@@ -64,7 +65,7 @@ impl Deref for DocumentLine {
     }
 }
 
-impl From<Text<'static>> for Document {
+impl From<Text<'static>> for Lines {
     fn from(text: Text<'static>) -> Self {
         Self {
             lines: text
@@ -80,7 +81,7 @@ impl From<Text<'static>> for Document {
 }
 
 #[cfg(test)]
-impl Document {
+impl Lines {
     pub fn as_text(&self) -> Text<'static> {
         Text {
             lines: self.lines.iter().map(|line| line.content.clone()).collect(),

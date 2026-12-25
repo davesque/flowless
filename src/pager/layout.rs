@@ -16,7 +16,7 @@ pub(super) enum Sizing {
 }
 
 impl Sizing {
-    pub(super) fn auto(document: &crate::document::Document) -> Self {
+    pub(super) fn auto(document: &crate::document::Lines) -> Self {
         // Ignore blank lines and occasional outliers. Measure terminal cells,
         // so syntax colors cost nothing and wide characters count twice.
         let mut widths: Vec<_> = document

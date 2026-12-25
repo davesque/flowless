@@ -10,8 +10,8 @@ use super::{
     Settings,
 };
 use crate::document::{
-    Document,
     DocumentLine,
+    Lines,
     SourceMap,
 };
 use layout::cells;
@@ -70,7 +70,7 @@ impl Settings {
         first: bool,
         color: bool,
         layout: &mut TableLayout,
-    ) -> Option<Document> {
+    ) -> Option<Lines> {
         if unbalanced(input) {
             return None;
         }
@@ -82,7 +82,7 @@ impl Settings {
         let mut source = std::str::from_utf8(input)
             .ok()?
             .trim_start_matches('\u{feff}');
-        let mut text = Document::default();
+        let mut text = Lines::default();
         let header_style = style(true, color, "");
         if first {
             candidate.labels = None;

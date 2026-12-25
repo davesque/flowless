@@ -1,26 +1,27 @@
-//! Bounded, two-ended cache for seekable files. Pages carry file positions,
-//! not absolute line numbers, so a jump to EOF doesn't need a full scan.
+//! Coordinate formatted page loads with the visible region.
+use crate::document::cache::{
+    BLOCK,
+    Edge,
+    Page,
+    PageCache,
+};
+use ratatui::layout::Rect;
 use std::{
-    collections::VecDeque,
     fs::File,
     io::{
         self,
         Read,
         Seek,
-        SeekFrom,
-        Write,
     },
 };
-
-use ratatui::layout::Rect;
 
 use super::{
     Pager,
     layout::Sizing,
 };
 use crate::document::{
-    Document,
     DocumentLine,
+    Lines,
     SourceMap,
 };
 use crate::{
@@ -29,43 +30,21 @@ use crate::{
         Decoder,
         DocumentUpdate,
     },
-    highlight::Patch,
+
     pretty::{
         self,
-        Context,
+
         Paging,
         Settings,
     },
     syntax::Syntax,
 };
 
-pub const LIMIT: u64 = 256 * 1024;
-const BLOCK: usize = 8192;
-const MAX_LINE: usize = 64 * 1024;
-
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-struct Edge {
-    offset: u64,
-    context: Context,
-}
-
-struct Page {
-    start: Edge,
-    end: Edge,
-    lines: usize,
-    formatted: bool,
-    patch: Option<Box<Patch>>,
-}
-
 pub struct Window {
-    file: File,
-    len: u64,
+    cache: PageCache,
     mode: ColorMode,
     syntax: Syntax,
-    kind: Paging,
     settings: Settings,
-    pages: VecDeque<Page>,
-    pretty: bool,
     table: pretty::TableLayout,
 }
 
@@ -76,7 +55,6 @@ impl Window {
         syntax: Syntax,
         settings: Settings,
     ) -> io::Result<Self> {
-        let len = file.metadata()?.len();
         let mut head = [0; BLOCK];
         file.rewind()?;
         let n = file.read(&mut head)?;
@@ -96,156 +74,23 @@ impl Window {
             _ => syntax,
         };
         Ok(Self {
-            file,
-            len,
+            cache: PageCache::new(file, kind)?,
             mode,
             syntax,
-            kind,
             settings,
-            pages: VecDeque::new(),
-            pretty: false,
             table: Default::default(),
         })
     }
-
     pub fn append(&mut self, bytes: &[u8], pager: &mut Pager) -> io::Result<()> {
-        self.file.seek(SeekFrom::End(0))?;
-        self.file.write_all(bytes)?;
-        if !pager.following {
-            let old = self.len;
-            self.len += bytes.len() as u64;
-            if let Some(page) = self.pages.pop_back_if(|p| p.end.offset == old) {
-                let start = pager.document.lines.len() - page.lines;
-                pager.update(DocumentUpdate {
-                    from_line: start,
-                    ..Default::default()
-                });
-                self.load(page.start, false, pager)?;
-            }
+        if let Some(page) = self.cache.append(bytes, pager.following)? {
+            pager.update(DocumentUpdate {
+                from_line: pager.document.lines.len() - page.lines,
+                ..Default::default()
+            });
+            self.load(page.start, false, pager)?;
         }
         Ok(())
     }
-
-    // Prefer a record boundary. Oversized lines are divided at UTF-8
-    // boundaries so a single multi-gigabyte line cannot exhaust memory.
-    fn read(&mut self, edge: Edge, back: bool) -> io::Result<(Edge, Vec<u8>)> {
-        let available = if back {
-            edge.offset
-        } else {
-            self.len - edge.offset
-        };
-        let json = self.kind == Paging::Json;
-        let mut size = BLOCK;
-        loop {
-            let count = available.min(size as u64);
-            let start = if back {
-                edge.offset - count
-            } else {
-                edge.offset
-            };
-            let mut data = vec![0; count as usize];
-            self.file.seek(SeekFrom::Start(start))?;
-            self.file.read_exact(&mut data)?;
-            let boundary = count == available;
-            if !boundary {
-                if back {
-                    let mut skip = 0;
-                    while skip + 1 < data.len()
-                        && (data[skip] & 0xc0 == 0x80 || json && data[skip] == b'\\')
-                    {
-                        skip += 1;
-                    }
-                    // If the first byte follows an escape, its quote is ambiguous.
-                    if json && skip + 1 < data.len() && data[skip] == b'"' {
-                        skip += 1;
-                    }
-                    // A block of only backslashes can be split in pairs.
-                    if skip + 1 == data.len() && data.iter().all(|&b| b == b'\\') {
-                        skip = 0;
-                    }
-                    data.drain(..skip);
-                } else {
-                    let mut end = data.len() - 1;
-                    while end > 0 && data[end] & 0xc0 == 0x80 {
-                        end -= 1;
-                    }
-                    while end > 0 && (json && data[end - 1] == b'\\' || data[end - 1] == b'\r') {
-                        end -= 1;
-                    }
-                    if end > 0 {
-                        data.truncate(end);
-                    }
-                }
-            }
-
-            let (mut context, cut) = if self.kind == Paging::Table {
-                edge.context.scan_table(&data, back)
-            } else if json {
-                edge.context.scan(&data, back)
-            } else {
-                (Context::default(), None)
-            };
-            if !boundary {
-                let split = if self.kind == Paging::Table || json && self.pretty {
-                    cut.map(|(i, state)| {
-                        context = state;
-                        i
-                    })
-                } else if back {
-                    data[..data.len() - 1]
-                        .iter()
-                        .position(|&b| b == b'\n')
-                        .map(|i| i + 1)
-                } else {
-                    data.iter().rposition(|&b| b == b'\n').map(|i| i + 1)
-                };
-                if let Some(i) = split {
-                    if back {
-                        data.drain(..i);
-                    } else {
-                        data.truncate(i);
-                    }
-                    if json && !self.pretty {
-                        context = edge.context.scan(&data, back).0;
-                    }
-                } else if size < MAX_LINE && !json {
-                    size *= 2;
-                    continue;
-                }
-            }
-            let n = data.len() as u64;
-            let offset = if back {
-                edge.offset - n
-            } else {
-                edge.offset + n
-            };
-            return Ok((Edge { offset, context }, data));
-        }
-    }
-
-    fn patch_at(&mut self, offset: u64) -> io::Result<Box<Patch>> {
-        if offset == 0 {
-            return Ok(Box::default());
-        }
-        if let Some(page) = self.pages.back()
-            && page.end.offset == offset
-            && let Some(patch) = &page.patch
-        {
-            return Ok(patch.clone());
-        }
-        // A backward jump has no checkpoint. Recover nearby headers without
-        // scanning to the beginning of an arbitrarily large patch.
-        let n = offset.min(MAX_LINE as u64);
-        self.file.seek(SeekFrom::Start(offset - n))?;
-        let mut prefix = vec![0; n as usize];
-        self.file.read_exact(&mut prefix)?;
-        let prefix = anstream::adapter::strip_bytes(&prefix).into_vec();
-        Ok(Box::new(Patch::resume(
-            &String::from_utf8_lossy(&prefix),
-            offset > n,
-        )))
-    }
-
     fn table_page(
         &mut self,
         data: &[u8],
@@ -255,13 +100,13 @@ impl Window {
         let decoder = Decoder::new(self.mode).with_syntax(self.syntax);
         // Following or enabling pretty mode at EOF can skip the header page.
         if self.table.revision == 0 && start.offset != 0 {
-            let (_, head) = self.read(Edge::default(), false)?;
+            let (_, head) = self.cache.read(Edge::default(), false)?;
             decoder.formatted_view(&head, self.settings, true, &mut self.table)?;
         }
         let revision = self.table.revision;
         let view =
             decoder.formatted_view(data, self.settings, start.offset == 0, &mut self.table)?;
-        if revision != self.table.revision && !self.pages.is_empty() {
+        if revision != self.table.revision && !self.cache.pages().is_empty() {
             self.realign(pager);
         }
         Ok(view)
@@ -274,7 +119,7 @@ impl Window {
             .get(pager.top.max(0) as usize)
             .map(|r| (r.source, r.offset));
         let mut first = 0;
-        for page in &self.pages {
+        for page in self.cache.pages() {
             let mut syntax = match self.syntax {
                 Syntax::Explicit(language) => Some(crate::syntax::Source::new(language)),
                 _ => None,
@@ -320,15 +165,15 @@ impl Window {
     }
 
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
-        let (other, data) = self.read(edge, back)?;
+        let (other, data) = self.cache.read(edge, back)?;
         let (start, end) = if back { (other, edge) } else { (edge, other) };
-        let table = if self.pretty && self.kind == Paging::Table {
+        let table = if self.cache.pretty && self.cache.kind == Paging::Table {
             self.table_page(&data, start, pager)?
         } else {
             None
         };
         let is_table = table.is_some();
-        let formatted = match (self.pretty, self.kind) {
+        let formatted = match (self.cache.pretty, self.cache.kind) {
             (true, Paging::Json) => pretty::fragment(&data, start.context, self.settings.indent),
 
             (true, Paging::Records) => Some(pretty::records(
@@ -339,7 +184,7 @@ impl Window {
             _ => None,
         };
         let syntax = if self.mode == ColorMode::Auto
-            && (formatted.is_some() || self.kind == Paging::Records)
+            && (formatted.is_some() || self.cache.kind == Paging::Records)
             && !matches!(self.syntax, Syntax::Explicit(_))
         {
             self.settings.format.syntax()
@@ -350,7 +195,7 @@ impl Window {
         let mut text = if let Some(view) = table {
             view.text
         } else if self.mode == ColorMode::Diff {
-            let mut state = self.patch_at(start.offset)?;
+            let mut state = self.cache.patch_at(start.offset)?;
             let clean = anstream::adapter::strip_bytes(&data).into_vec();
             let text = state.page(&String::from_utf8_lossy(&clean));
             patch = Some(state);
@@ -378,82 +223,75 @@ impl Window {
             formatted: is_table || formatted.is_some(),
             patch,
         };
-        if back {
-            self.pages.push_front(page);
-        } else {
-            self.pages.push_back(page);
-        }
-        if self.pretty && self.kind == Paging::Table {
+        self.cache.push(page, back);
+        if self.cache.pretty && self.cache.kind == Paging::Table {
             pager.header = self.table.header.clone();
         }
         pager.insert(text, back);
         Ok(())
     }
 
-    // Keep at least a screen on either side, plus a few recently used
-    // pages. A resize can change every page's display row count.
     fn trim(&mut self, pager: &mut Pager) {
-        while self.pages.len() > 4 {
-            let first = self.pages.front().unwrap().lines;
-            let last = pager.document.lines.len() - self.pages.back().unwrap().lines;
-            let front_rows = pager.rows.partition_point(|r| r.source < first);
-            let back_row = pager.rows.partition_point(|r| r.source < last);
-            if pager.top - front_rows as isize >= pager.capacity() {
-                self.pages.pop_front();
-                pager.document.lines.drain(..first);
-                pager.rows.drain(..front_rows);
-                for row in &mut pager.rows {
-                    row.source -= first;
-                }
-                pager.top -= front_rows as isize;
-                pager.shift_selection(-(first as isize));
-            } else if back_row as isize >= pager.top + 2 * pager.capacity() {
-                self.pages.pop_back();
-                pager.document.lines.truncate(last);
-                pager.rows.truncate(back_row);
-                pager.shift_selection(0);
-            } else {
+        while self.cache.pages().len() > 4 {
+            let first = (pager.top - pager.capacity()).max(0) as usize;
+            let end = (pager.top + 2 * pager.capacity()).max(0) as usize;
+            let count = pager.document.lines.len();
+            let before = pager.rows.get(first).map_or(count, |row| row.source);
+            let after = pager
+                .rows
+                .get(end.saturating_sub(1))
+                .map_or(0, |row| count - row.source - 1);
+            let Some((front, lines)) = self.cache.evict(before, after) else {
                 break;
-            }
+            };
+            pager.evict(front, lines);
         }
     }
-
     pub fn sync(&mut self, pager: &mut Pager, area: Rect) -> io::Result<bool> {
         let mut jump = pager.jump.take();
         if pager.following || jump.is_some() {
-            let len = self.file.metadata()?.len();
-            if len < self.len {
+            let old = self.cache.refresh_len()?;
+            let len = self.cache.len;
+            if len < old {
                 self.table = Default::default();
             }
             if pager.following
-                && (len != self.len || self.pages.back().is_none_or(|p| p.end.offset != len))
+                && (len != old
+                    || self
+                        .cache
+                        .pages()
+                        .back()
+                        .is_none_or(|p| p.end.offset != len))
             {
                 jump = Some(true);
             }
-            self.len = len;
         }
-        let changed = self.pretty != pager.pretty;
-        self.pretty = pager.pretty;
-        let reload = self.pages.is_empty() || jump.is_some() || changed;
-        let at_end = self.pages.back().is_some_and(|p| p.end.offset == self.len)
+        let changed = self.cache.pretty != pager.pretty;
+        self.cache.pretty = pager.pretty;
+        let reload = self.cache.pages().is_empty() || jump.is_some() || changed;
+        let at_end = self
+            .cache
+            .pages()
+            .back()
+            .is_some_and(|p| p.end.offset == self.cache.len)
             && pager.top >= pager.end()
             && pager.top > 0;
         let end = jump.unwrap_or(pager.following || changed && at_end);
         if reload {
             let mut edge = Edge::default();
             if end {
-                edge.offset = self.len;
+                edge.offset = self.cache.len;
             } else if jump.is_none()
                 && let Some(page) = self.current(pager)
             {
                 edge = page.start;
             }
-            self.pages.clear();
+            self.cache.clear();
             pager.update(DocumentUpdate::default());
             pager.top = 0;
             pager.left = 0;
             pager.formatted = false;
-            if self.len == 0 {
+            if self.cache.len == 0 {
                 pager.location = None;
                 return Ok(true);
             }
@@ -467,7 +305,7 @@ impl Window {
             pager.top = pager.end();
         }
         while pager.top < pager.capacity() {
-            let edge = self.pages.front().unwrap().start;
+            let edge = self.cache.pages().front().unwrap().start;
             if edge.offset == 0 {
                 break;
             }
@@ -477,8 +315,8 @@ impl Window {
             }
         }
         while (pager.rows.len() as isize) < pager.top + 2 * pager.capacity() {
-            let edge = self.pages.back().unwrap().end;
-            if edge.offset == self.len {
+            let edge = self.cache.pages().back().unwrap().end;
+            if edge.offset == self.cache.len {
                 break;
             }
             self.load(edge, false, pager)?;
@@ -490,7 +328,7 @@ impl Window {
             "bytes {}–{} / {}",
             page.start.offset + 1,
             page.end.offset,
-            self.len
+            self.cache.len
         ));
         Ok(reload)
     }
@@ -500,7 +338,8 @@ impl Window {
             .rows
             .get(pager.top.max(0) as usize)
             .map_or(0, |r| r.source);
-        self.pages
+        self.cache
+            .pages()
             .iter()
             .find(|page| {
                 if source < page.lines {
@@ -510,12 +349,34 @@ impl Window {
                     false
                 }
             })
-            .or_else(|| self.pages.back())
+            .or_else(|| self.cache.pages().back())
     }
 }
 
 impl Pager {
-    fn insert(&mut self, text: Document, front: bool) {
+    fn evict(&mut self, front: bool, lines: usize) {
+        let boundary = if front {
+            lines
+        } else {
+            self.document.lines.len() - lines
+        };
+        let rows = self.rows.partition_point(|row| row.source < boundary);
+        if front {
+            self.document.lines.drain(..lines);
+            self.rows.drain(..rows);
+            for row in &mut self.rows {
+                row.source -= lines;
+            }
+            self.top -= rows as isize;
+            self.shift_selection(-(lines as isize));
+        } else {
+            self.document.lines.truncate(boundary);
+            self.rows.truncate(rows);
+            self.shift_selection(0);
+        }
+    }
+
+    fn insert(&mut self, text: Lines, front: bool) {
         let count = text.lines.len();
         if front {
             self.document.lines.splice(..0, text.lines);

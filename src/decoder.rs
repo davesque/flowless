@@ -53,7 +53,7 @@ impl ColorMode {
 #[derive(Default)]
 pub struct DocumentUpdate {
     pub from_line: usize,
-    pub text: crate::document::Document,
+    pub text: crate::document::Lines,
 }
 
 #[derive(Default)]

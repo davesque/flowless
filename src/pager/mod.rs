@@ -27,7 +27,7 @@ use ratatui::{
 use crate::decoder::DocumentUpdate;
 
 pub struct Pager {
-    document: crate::document::Document,
+    document: crate::document::Lines,
     header: Option<std::sync::Arc<ratatui::text::Line<'static>>>,
     sizing: Sizing,
     columns: u16,
