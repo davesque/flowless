@@ -260,46 +260,42 @@ impl Window {
         let view =
             decoder.formatted_view(data, self.settings, start.offset == 0, &mut self.table)?;
         if revision != self.table.revision && !pager.table.is_empty() {
-            self.realign(pager, &decoder)?;
+            self.realign(pager);
         }
         Ok(view)
     }
 
-    // Replay only resident pages when a new width or type changes the layout.
-    // Use the original records held by the source maps, even for live pipes.
-    fn realign(&self, pager: &mut Pager, decoder: &Decoder) -> io::Result<()> {
+    // Cached records already contain the decoded fields and raw byte ranges.
+    fn realign(&self, pager: &mut Pager) {
         let anchor = pager
             .rows
             .get(pager.top.max(0) as usize)
-            .map(|row| (row.source, row.offset));
+            .map(|r| (r.source, r.offset));
         let mut first = 0;
         for page in &self.pages {
-            let end = first + page.lines;
-            if pager.table[first].is_some() {
-                let mut data = String::new();
-                for row in pager.table.range(first..end).flatten() {
-                    data.push_str(row.original());
+            let mut syntax = match self.syntax {
+                Syntax::Explicit(language) => Some(crate::syntax::Source::new(language)),
+                _ => None,
+            };
+            for index in first..first + page.lines {
+                let Some(old) = &pager.table[index] else {
+                    continue;
+                };
+                let (map, mut line) = old.realign(
+                    &self.table,
+                    self.settings.indent,
+                    self.mode == ColorMode::Auto,
+                );
+                if let Some(source) = &mut syntax {
+                    line = source.line(&line.to_string());
                 }
-                let mut layout = self.table.clone();
-                let view = decoder
-                    .formatted_view(
-                        data.as_bytes(),
-                        self.settings,
-                        page.start.offset == 0,
-                        &mut layout,
-                    )?
-                    .ok_or_else(|| io::Error::other("Failed to realign table"))?;
-                for (index, (map, line)) in
-                    (first..end).zip(view.table.into_iter().zip(view.text.lines))
-                {
-                    let old = pager.table[index].replace(map).unwrap();
-                    if let Some(selection) = &mut pager.selection {
-                        selection.relocate(index, &old, pager.table[index].as_ref().unwrap());
-                    }
-                    pager.document.lines[index] = line;
+                if let Some(selection) = &mut pager.selection {
+                    selection.relocate(index, old, &map);
                 }
+                pager.table[index] = Some(map);
+                pager.document.lines[index] = line;
             }
-            first = end;
+            first += page.lines;
         }
         if pager.width != 0 {
             pager.reflow(0);
@@ -315,7 +311,6 @@ impl Window {
                     .saturating_sub(1) as isize;
             }
         }
-        Ok(())
     }
 
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
