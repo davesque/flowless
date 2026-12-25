@@ -9,7 +9,7 @@
 - [Format settings](../src/pretty/formats.rs) choose whole-document formatting for TOML, YAML, and XML, fragments for JSON, records for JSONL, and table layout for CSV and TSV. A whole document beyond the formatting limit stays readable as plain input.
 - [Tables](../src/pretty/table.rs) share column inference and cell layout between interactive and redirected output. Interactive rows keep the original record, decoded fields, and field positions. Retaining those fields costs memory per cached row and avoids reparsing when a column widens.
 - [Logical lines](../src/document.rs) carry their own source maps. A mapped selection can recover quotes, delimiters, and line endings. A plain line uses its displayed glyphs. Both kinds can coexist when a page contains malformed data.
-- [Window](../src/pager/window.rs) connects page loading to the pager. It converts viewport margins to logical line counts for eviction. It also coordinates reflow and selection relocation after table layout changes. Pinned headers and separators stay outside selectable content.
+- [Window](../src/pager/window.rs) connects page loading to the pager. It converts viewport margins to logical line counts for eviction. It also coordinates reflow and selection relocation after table layout changes. Selections can include a pinned header once at the start. Separators are excluded.
 
 Window still knows about both the viewport and table layout. If another format needs to realign cached lines, use that second case to decide which operations belong in a shared interface.
 
