@@ -42,6 +42,7 @@ pub struct Pager {
     top: isize,
     pub following: bool,
     pub pretty: bool,
+    pub detect_header: bool,
     pub formatted: bool,
     chop: bool,
     raw_chop: bool,
@@ -78,6 +79,7 @@ impl Pager {
             top: 0,
             following: false,
             pretty: false,
+            detect_header: true,
             formatted: false,
             chop: false,
             raw_chop: false,
@@ -137,7 +139,7 @@ impl Pager {
         (rows as u16 + 1).min(self.height - 1)
     }
 
-    fn original_header(&self) -> bool {
+    pub(crate) fn original_header(&self) -> bool {
         self.top == 0
             && self.pinned() > 0
             && self
@@ -332,6 +334,17 @@ impl Pager {
             KeyCode::Char('n' | 'N') => self.repeat_search(key.code == KeyCode::Char('N')),
             KeyCode::Esc => self.search.highlighted = false,
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
+            KeyCode::Char('H') if self.pretty && self.format.table() => {
+                self.detect_header = !self.detect_header;
+                self.notice = Some(
+                    if self.detect_header {
+                        "Header detection on"
+                    } else {
+                        "Header detection off"
+                    }
+                    .into(),
+                );
+            }
             KeyCode::Char('P') => self.set_pretty(!self.pretty),
             KeyCode::Char('S') => self.set_chop(!self.chop),
             KeyCode::Char('0') if self.chop => {

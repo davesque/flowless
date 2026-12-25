@@ -77,14 +77,16 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
     pager.set_chop(options.chop_long_lines);
     pager.search_case = options.search_case();
     pager.following = options.follow;
-    pager.format = options.settings().format;
+    let settings = options.settings();
+    pager.format = settings.format;
+    pager.detect_header = settings.detect_header;
     pager.set_pretty(options.pretty_enabled());
     let mode = options.color_mode();
     if mode == ColorMode::Never {
         pager.monochrome = true;
         pager.selection_style = Style::default().add_modifier(Modifier::UNDERLINED);
     }
-    let mut document = Document::open(input, mode, options.syntax(), options.settings())?;
+    let mut document = Document::open(input, mode, options.syntax(), settings)?;
     let mut events = Events::new(&document);
     let mut redraw = true;
     while !document.empty_pipe() {

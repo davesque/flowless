@@ -107,10 +107,7 @@ impl Window {
 
     // Cached records already contain the decoded fields and raw byte ranges.
     fn realign(&self, pager: &mut Pager) {
-        let anchor = pager
-            .rows
-            .get(pager.top.max(0) as usize)
-            .map(|r| (r.source, r.offset));
+        let anchor = pager.row_anchor();
         let mut first = 0;
         for page in self.cache.pages() {
             let mut syntax = match self.syntax {
@@ -149,15 +146,9 @@ impl Window {
         if pager.width != 0 {
             pager.reflow(0);
             if !pager.chop
-                && pager.top >= 0
-                && let Some((source, offset)) = anchor
+                && let Some(anchor) = anchor
             {
-                pager.top = pager
-                    .rows
-                    .partition_point(|r| {
-                        r.source < source || r.source == source && r.offset <= offset
-                    })
-                    .saturating_sub(1) as isize;
+                pager.restore_row(anchor);
             }
         }
     }
@@ -318,7 +309,13 @@ impl Window {
             // Vertical jumps within a single line preserve horizontal pan.
             jump = None;
         }
-        let changed = self.cache.pretty != pager.pretty;
+        let headers_changed = self.settings.detect_header != pager.detect_header;
+        if headers_changed {
+            self.settings.detect_header = pager.detect_header;
+            // The first record affects numeric alignment throughout the table.
+            self.table = Default::default();
+        }
+        let changed = self.cache.pretty != pager.pretty || headers_changed;
         self.cache.pretty = pager.pretty;
         let reload = self.cache.pages().is_empty() || jump.is_some() || changed;
         let at_end = self
@@ -336,12 +333,26 @@ impl Window {
                 self.extend_line(pager, true)?;
             }
             let mut edge = Edge::default();
+            let mut anchor = None;
             if end {
                 edge.offset = self.cache.len;
             } else if jump.is_none()
                 && let Some(page) = self.current(pager)
             {
                 edge = page.start;
+                if headers_changed && (edge.offset != 0 || pager.top > 0) {
+                    // The reloaded page becomes the first page in the cache.
+                    let skipped: usize = self
+                        .cache
+                        .pages()
+                        .iter()
+                        .take_while(|p| p.start != edge)
+                        .map(|p| p.lines)
+                        .sum();
+                    anchor = pager
+                        .row_anchor()
+                        .map(|(line, offset)| (line - skipped, offset));
+                }
                 if changed && !pager.pretty && self.cache.kind == Paging::Json && edge.offset > 0 {
                     let offset =
                         crate::document::long::boundary(self.cache.storage(), edge.offset, 0)?;
@@ -352,15 +363,20 @@ impl Window {
             self.cache.clear();
             pager.update(DocumentUpdate::default());
             pager.top = 0;
-            pager.left = 0;
-            pager.pan_column = 0;
-            pager.pan_inset = 0;
+            if !headers_changed {
+                pager.left = 0;
+                pager.pan_column = 0;
+                pager.pan_inset = 0;
+            }
             pager.formatted = false;
             if self.cache.len == 0 {
                 pager.location = None;
                 return Ok(true);
             }
             self.load(edge, end, pager)?;
+            if let Some(anchor) = anchor {
+                pager.restore_row(anchor);
+            }
         }
         // Reflow can collapse an entire screen of wrapped text into a few
         // rows. Keep the last screen anchored while loading earlier blocks.

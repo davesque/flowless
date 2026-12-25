@@ -32,6 +32,7 @@ const BROWSE: &[Section] = &[
         title: "Display and panes",
         bindings: &[
             ("P", "Toggle pretty-printing"),
+            ("H", "Toggle CSV/TSV header detection"),
             ("S", "Toggle wrapping and reset pan"),
             ("← / →", "Pan left / right if unwrapped"),
             ("0 / $", "Line start / end if unwrapped"),

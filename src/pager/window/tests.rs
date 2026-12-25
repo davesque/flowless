@@ -697,6 +697,44 @@ fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
 }
 
 #[test]
+fn toggling_headers_preserves_the_visible_record_after_eviction() {
+    let mut file = tempfile().unwrap();
+    writeln!(file, "Name,Count").unwrap();
+    for n in 0..30000 {
+        writeln!(file, "row{n:05},1").unwrap();
+    }
+    let settings = Settings {
+        format: Format::Csv,
+        ..Default::default()
+    };
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.format = settings.format;
+    pager.set_pretty(true);
+    page(&mut window, &mut pager);
+    pager.handle(KeyCode::Char('G').into());
+    page(&mut window, &mut pager);
+    for _ in 0..55 {
+        pager.handle(KeyCode::Char('b').into());
+        page(&mut window, &mut pager);
+    }
+    assert!(window.cache.pages().front().unwrap().start.offset > 0);
+    let first = |p: &Pager| p.visible().next().unwrap().line.to_string();
+    let before = first(&pager);
+    for enabled in [false, true] {
+        pager.handle(KeyCode::Char('H').into());
+        page(&mut window, &mut pager);
+        assert_eq!(pager.header.is_some(), enabled);
+        let row = first(&pager);
+        assert_eq!(
+            row.split_whitespace().next(),
+            before.split_whitespace().next()
+        );
+        assert_eq!(row == before, enabled);
+    }
+}
+
+#[test]
 fn tsv_open_at_end_uses_header_widths_and_resets_after_truncation() {
     let mut file = tempfile().unwrap();
     writeln!(file, "Seconds\tName").unwrap();

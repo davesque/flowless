@@ -65,6 +65,7 @@ The setting lasts until you quit.
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
 | `P` | Toggle pretty-printing |
+| `H` | Toggle header detection in pretty-printed CSV and TSV tables |
 | `F` | Jump to the end and follow new lines |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q`, `Q` | Quit while browsing |
@@ -199,7 +200,8 @@ Use Left and Right to pan by field or press `S` to wrap long rows. Press
 CSV and TSV tables show likely headers in bold cyan and booleans in blue.
 A first row of nonempty text labels is treated as a header when more
 rows follow. Use `--no-header` to treat the first row as data and let it
-scroll with the rest of the table.
+scroll with the rest of the table. Press `H` in pretty mode to switch
+header detection on or off for the current session.
 
 Numeric columns align to the right, including decimals,
 negative values, and scientific notation. Empty cells do not affect

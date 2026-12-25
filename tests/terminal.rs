@@ -714,6 +714,25 @@ fn no_header_keeps_the_first_record_in_the_scrolling_data() {
         term.key(b'j');
         term.expect("lines 2–9/13");
         assert!(term.parser.screen().contents().starts_with("Bob01  London"));
+        term.key(b'H');
+        term.expect("Header detection on");
+        let screen = term.parser.screen();
+        assert!(
+            screen.contents().starts_with("Alice  Paris"),
+            "{}",
+            screen.contents()
+        );
+        assert_eq!(screen.cell(1, 0).unwrap().contents(), "─");
+        term.key(b'j');
+        term.expect("lines 3–8/13");
+        term.key(b'H');
+        term.expect("Header detection off");
+        assert!(term.parser.screen().contents().starts_with("Bob02  London"));
+        term.key(b'P');
+        term.expect("lines 3–10/13   1 pane   :h help");
+        term.key(b'P');
+        term.expect("S wrap");
+        assert!(term.parser.screen().contents().starts_with("Bob02  London"));
         term.quit();
     }
 }

@@ -171,6 +171,21 @@ impl Pager {
         rows.div_ceil(height).max(1) as u16
     }
 
+    pub(crate) fn row_anchor(&self) -> Option<(usize, usize)> {
+        self.rows
+            .get(usize::try_from(self.top).ok()?)
+            .map(|r| (r.source, r.offset))
+    }
+
+    pub(crate) fn restore_row(&mut self, (source, offset): (usize, usize)) {
+        self.top = self
+            .rows
+            .partition_point(|row| {
+                row.source < source || row.source == source && row.offset <= offset
+            })
+            .saturating_sub(1) as isize;
+    }
+
     pub(super) fn layout(&mut self, area: Rect) {
         let past_end = self.top > self.end();
         let was_pinned = self.pinned() > 0;
@@ -193,12 +208,7 @@ impl Pager {
             self.reflow(0);
 
             if self.top >= 0 {
-                self.top = self
-                    .rows
-                    .partition_point(|row| {
-                        row.source < source || row.source == source && row.offset <= offset
-                    })
-                    .saturating_sub(1) as isize;
+                self.restore_row((source, offset));
             }
         }
         if self.search.reveal_pending

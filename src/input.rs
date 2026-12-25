@@ -199,6 +199,12 @@ impl Document {
             }
             return Ok(window.sync(pager, area)? || appended);
         }
+        let mut anchor = None;
+        if self.settings.detect_header != pager.detect_header {
+            anchor = pager.row_anchor().filter(|_| !pager.original_header());
+            self.settings.detect_header = pager.detect_header;
+            self.decoder = Decoder::new(self.mode).with_syntax(self.syntax);
+        }
         let mut changed = false;
         if !self.decoder.current(self.bytes.len(), pager.pretty) {
             if self.bytes.is_empty() {
@@ -220,6 +226,9 @@ impl Document {
                 **colors = Decoder::new(colors.mode()).with_syntax(self.syntax);
             }
             pager.update(update);
+            if let Some(anchor) = anchor {
+                pager.restore_row(anchor);
+            }
             pager.formatted = self.decoder.formatted;
             changed = true;
         }

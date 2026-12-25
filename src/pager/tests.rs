@@ -1642,8 +1642,12 @@ fn entering_table_mode_clips_rows_and_restores_the_raw_preference() {
             pager.format = format;
             pager.set_chop(raw_chop);
             let table = matches!(format, Format::Csv | Format::Tsv);
+            press(&mut pager, 'H');
+            assert!(pager.detect_header);
             press(&mut pager, 'P');
             assert_eq!(pager.chop, raw_chop || table);
+            press(&mut pager, 'H');
+            assert_eq!(pager.detect_header, !table);
             if table {
                 press(&mut pager, 'S');
                 pager.set_pretty(true);
