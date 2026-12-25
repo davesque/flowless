@@ -186,10 +186,11 @@ fn help_scrolls_independently_and_returns_to_the_same_row() {
     press(&mut pager, 'e');
     pager.handle(KeyCode::F(1).into());
     let frame = screen.draw(|f| pager.draw(f)).unwrap();
-    assert_eq!(frame.buffer[(1, 0)].symbol(), "j");
+    assert_eq!(frame.buffer[(1, 0)].symbol(), "N");
+    assert_eq!(frame.buffer[(2, 1)].symbol(), "j");
     press(&mut pager, 'j');
     let frame = screen.draw(|f| pager.draw(f)).unwrap();
-    assert_eq!(frame.buffer[(1, 0)].symbol(), "e");
+    assert_eq!(frame.buffer[(2, 0)].symbol(), "j");
     press(&mut pager, 'k');
     press(&mut pager, 'k');
     press(&mut pager, 'x');
@@ -512,6 +513,32 @@ mod mouse {
 
     pub(super) fn send(pager: &mut Pager, kind: MouseEventKind, pos: (u16, u16)) {
         pager.mouse(event(kind, pos), |_| panic!("unexpected copy"));
+    }
+
+    #[test]
+    fn status_offers_copy_only_for_a_finished_selection() {
+        let mut pager = Pager::new(Text::from("abcdef"), Some(1));
+        let mut screen = Terminal::new(TestBackend::new(80, 3)).unwrap();
+        screen.draw(|f| pager.draw(f)).unwrap();
+        for (kind, x, copyable) in [
+            (Down(Left), 0, false),
+            (Drag(Left), 3, false),
+            (Up(Left), 3, true),
+            (Down(Left), 2, false),
+            (Up(Left), 2, false),
+        ] {
+            send(&mut pager, kind, (x, 0));
+            let frame = screen.draw(|f| pager.draw(f)).unwrap();
+            let status = (0..80)
+                .map(|x| frame.buffer[(x, 2)].symbol())
+                .collect::<String>();
+            let suffix = if copyable {
+                ":h help   c copy"
+            } else {
+                ":h help"
+            };
+            assert!(status.trim_end().ends_with(suffix), "{status}");
+        }
     }
 
     fn release_and_copy(pager: &mut Pager, pos: (u16, u16)) -> String {
@@ -1266,4 +1293,69 @@ fn end_accounts_for_the_pinned_header_and_preserves_field_navigation() {
     press(&mut pager, '0');
     pager.handle(KeyCode::Right.into());
     assert_eq!(pager.left, 3);
+}
+
+#[test]
+fn entering_table_mode_clips_rows_and_restores_the_raw_preference() {
+    use crate::pretty::Format;
+    for raw_chop in [false, true] {
+        for format in [Format::Csv, Format::Tsv, Format::Json, Format::Yaml] {
+            let mut pager = numbered();
+            pager.format = format;
+            pager.set_chop(raw_chop);
+            let table = matches!(format, Format::Csv | Format::Tsv);
+            press(&mut pager, 'P');
+            assert_eq!(pager.chop, raw_chop || table);
+            if table {
+                press(&mut pager, 'S');
+                pager.set_pretty(true);
+                assert!(!pager.chop);
+            }
+            press(&mut pager, 'P');
+            assert_eq!(pager.chop, raw_chop);
+            press(&mut pager, 'P');
+            assert_eq!(pager.chop, raw_chop || table);
+        }
+    }
+}
+
+#[test]
+fn help_groups_commands_and_reflows_on_resize() {
+    let mut pager = numbered();
+    pager.handle(KeyCode::F(1).into());
+    for (width, height) in [(144, 32), (120, 24), (80, 55), (32, 10)] {
+        let mut screen = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        let row = |y| {
+            (0..width)
+                .map(|x| frame.buffer[(x, y)].symbol())
+                .collect::<String>()
+        };
+        let text = (0..height).map(row).collect::<Vec<_>>().join("\n");
+        assert!(row(0).contains("Navigation"));
+        assert_eq!(row(0).contains("Prompt editing"), width >= 120);
+        assert!(row(height - 1).contains("close help"));
+        if width >= 80 {
+            for title in [
+                "Search",
+                "Display and columns",
+                "Prompt editing",
+                "Selection and copy",
+                "Follow",
+                "Help and quit",
+            ] {
+                assert!(text.contains(title), "{title} missing at {width}");
+            }
+            assert!(!row(height - 1).contains("scroll"));
+        } else {
+            assert!(row(height - 1).contains("scroll"));
+            assert!(row(2).contains("Down / up"));
+            pager.help = Some(999);
+            let frame = screen.draw(|f| pager.draw(f)).unwrap();
+            let last = (0..width)
+                .map(|x| frame.buffer[(x, height - 2)].symbol())
+                .collect::<String>();
+            assert!(last.contains("active"));
+        }
+    }
 }

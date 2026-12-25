@@ -172,8 +172,12 @@ impl Pager {
         })
     }
 
+    pub(super) fn copyable_selection(&self) -> Option<Selection> {
+        self.selection.filter(|s| !s.dragging)
+    }
+
     fn copy_selection(&mut self, copy: impl FnOnce(&str) -> io::Result<()>) {
-        if let Some(selection) = self.selection.filter(|s| !s.dragging) {
+        if let Some(selection) = self.copyable_selection() {
             self.notice = Some(match copy(&selection.text(self)) {
                 Ok(()) => "Copied".into(),
                 Err(error) => format!("Copy failed: {error}"),
@@ -219,8 +223,7 @@ impl Pager {
             Down(MouseButton::Right) => {
                 self.notice = None;
                 self.menu = self
-                    .selection
-                    .filter(|s| !s.dragging)
+                    .copyable_selection()
                     .filter(|_| {
                         self.hit(event)
                             .is_some_and(|(row, x)| self.highlight(row).contains(&x))

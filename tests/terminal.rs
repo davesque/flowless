@@ -181,14 +181,14 @@ fn follow_pauses_catches_up_and_handles_truncation() {
     writeln!(file, "alpha").unwrap();
     term.expect("alpha");
     term.key(3);
-    term.expect("flowless");
+    term.expect("\n  1–");
     writeln!(file, "bravo").unwrap();
     term.key(b'F');
     term.expect("bravo");
     fs::write(file.path(), "new\n").unwrap();
     term.expect("new");
     term.key(24);
-    term.expect("flowless");
+    term.expect("\n  1–");
     assert!(!term.parser.screen().contents().contains("bravo"));
     term.quit();
 }
@@ -201,7 +201,7 @@ fn keyboard_works_while_stdin_is_open() {
     pipe.write_all(b"hello\n\x1b[3").unwrap();
     term.expect("hello");
     term.key(3);
-    term.expect("flowless");
+    term.expect("\n  1–");
     pipe.write_all(b"1mthere\x1b[0m\n").unwrap();
     term.expect("there");
     assert_ne!(
@@ -221,9 +221,13 @@ fn file_syntax_and_color_overrides_render_in_the_terminal() {
         (&["--no-color"][..], false),
     ] {
         let mut term = Terminal::start(flowless().args(flags).arg(file.path()));
-        term.expect("flowless");
+        term.expect("\n  1–");
         let screen = term.parser.screen();
         assert!(screen.contents().contains("fn main() {}"));
+        assert_eq!(
+            screen.contents().lines().last().unwrap().trim(),
+            "1–1 / 1   1 cols   :h help"
+        );
         assert_eq!(
             screen.cell(0, 3).unwrap().fgcolor() != Color::Default,
             colored
@@ -337,7 +341,7 @@ fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
             assert_eq!(selected.bgcolor(), Color::Default);
         }
         term.key(b'g');
-        term.expect("flowless");
+        term.expect("\n  1–");
         term.key(b'q');
         let output = term.finish();
         assert!(output.contains("\x1b[?1006h") && output.contains("\x1b[?1006l"));
@@ -581,7 +585,7 @@ fn patch_pipe_recolors_a_split_pair_and_pages_after_growing() {
     writeln!(pipe, "+final line").unwrap();
     term.expect("+final line");
     term.key(3);
-    term.expect("flowless");
+    term.expect("\n  bytes ");
     term.key(b'g');
     term.expect("-old name");
     term.quit();
@@ -617,7 +621,7 @@ fn wide_tables_keep_columns_aligned_across_both_halves_of_the_screen() {
         let seconds = if n == 110 { 12345678 } else { 5 };
         writeln!(file, "{n},{seconds},MARK,{tail}").unwrap();
     }
-    let mut term = Terminal::sized(flowless().arg("-pS").arg(file.path()), 86, 223);
+    let mut term = Terminal::sized(flowless().arg("-p").arg(file.path()), 86, 223);
     term.expect("2 cols");
     let screen = term.parser.screen();
     // Columns start at x=0 and x=112. Even the header, in the first
@@ -670,7 +674,9 @@ fn search_prompt_distinguishes_ctrl_h_backspace_and_backward_search() {
     term.expect("20–27 / 100");
     term.key(b'N');
     term.expect("30–37 / 100");
-    term.pty.write_all(b":h\r").unwrap();
+    term.pty.write_all(b":h\t").unwrap();
+    term.expect(":help");
+    term.key(b'\r');
     term.expect("close help");
     term.key(b'q');
     term.expect("30–37 / 100");
@@ -687,5 +693,52 @@ fn ctrl_c_interrupts_an_uncached_search_and_keeps_the_pager_open() {
     term.pty.write_all(b"/absent\r\x03").unwrap();
     term.expect("Search canceled");
     assert!(term.parser.screen().contents().starts_with("first row"));
+    term.quit();
+}
+
+#[test]
+fn pretty_tables_start_unwrapped_on_open_and_toggle() {
+    for (suffix, separator) in [(".CSV", ","), (".tsv", "\t")] {
+        let file = NamedTempFile::with_suffix(suffix).unwrap();
+        let data = format!(
+            "Name{separator}Note\nfirst{separator}{}\nsecond{separator}ok\n",
+            "x".repeat(150)
+        );
+        fs::write(file.path(), data).unwrap();
+        let mut term = Terminal::start(flowless().arg("-p").arg(file.path()));
+        term.expect("S wrap");
+        assert!(
+            term.parser
+                .screen()
+                .contents()
+                .lines()
+                .nth(2)
+                .unwrap()
+                .starts_with("second")
+        );
+        term.key(b'S');
+        term.expect("1–4 / 4");
+        term.key(b'P');
+        term.expect("1–4 / 4");
+        term.key(b'P');
+        term.expect("S wrap");
+        term.key(b'P');
+        term.expect("1–4 / 4");
+        assert!(!term.parser.screen().contents().contains("S wrap"));
+        term.quit();
+    }
+}
+
+#[test]
+fn explicit_table_format_clips_piped_input() {
+    let mut term = Terminal::start(flowless().args(["--format", "tsv"]).stdin(Stdio::piped()));
+    writeln!(
+        term.child.stdin.take().unwrap(),
+        "a\tb\nfirst\t{}\nsecond\tok",
+        "x".repeat(150)
+    )
+    .unwrap();
+    term.expect("second  ok");
+    assert!(term.parser.screen().contents().contains("S wrap"));
     term.quit();
 }

@@ -1,3 +1,4 @@
+mod help;
 mod layout;
 mod prompt;
 mod render;
@@ -43,6 +44,7 @@ pub struct Pager {
     pub pretty: bool,
     pub formatted: bool,
     chop: bool,
+    raw_chop: bool,
     left: usize,
     pan_column: usize,
     pan_inset: usize,
@@ -78,6 +80,7 @@ impl Pager {
             pretty: false,
             formatted: false,
             chop: false,
+            raw_chop: false,
             left: 0,
             pan_column: 0,
             pan_inset: 0,
@@ -86,9 +89,9 @@ impl Pager {
             search: Default::default(),
             rows: Vec::new(),
             selection: None,
-            // Base16 Tomorrow Night, Visual (base01).
             monochrome: false,
-            selection_style: Style::default().bg(Color::Rgb(0x28, 0x2a, 0x2e)),
+            // Base16 Tomorrow Night, base02.
+            selection_style: Style::default().bg(Color::Rgb(0x37, 0x3b, 0x41)),
             menu: None,
             notice: None,
             jump: None,
@@ -132,7 +135,13 @@ impl Pager {
             return 0;
         }
         let source = self.rows[(top.max(0) as usize).min(self.rows.len() - 1)].source;
-        match self.document.lines[source].source.header() {
+        // A wrapping change can leave old rows in place until the next layout.
+        match self
+            .document
+            .lines
+            .get(source)
+            .and_then(|line| line.source.header())
+        {
             Some(false) => (self.height - 1).min(2),
             _ => 0,
         }
@@ -187,6 +196,19 @@ impl Pager {
         }
         if !self.scroll_past_end {
             self.top = self.top.min(previous.max(self.end()));
+        }
+    }
+
+    pub fn set_pretty(&mut self, enabled: bool) {
+        if self.pretty == enabled {
+            return;
+        }
+        self.pretty = enabled;
+        if self.format.table() {
+            if enabled {
+                self.raw_chop = self.chop;
+            }
+            self.set_chop(enabled || self.raw_chop);
         }
     }
 
@@ -326,7 +348,7 @@ impl Pager {
             KeyCode::Char('n' | 'N') => self.repeat_search(key.code == KeyCode::Char('N')),
             KeyCode::Esc if self.search.highlighted => self.search.highlighted = false,
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
-            KeyCode::Char('P') => self.pretty = !self.pretty,
+            KeyCode::Char('P') => self.set_pretty(!self.pretty),
             KeyCode::Char('S') => self.set_chop(!self.chop),
             KeyCode::Char('0') => self.pan_to(0),
             KeyCode::Char('$') => self.pan_to_end(),

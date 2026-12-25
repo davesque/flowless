@@ -27,19 +27,7 @@ impl Pager {
         self.layout(area);
 
         if let Some(scroll) = &mut self.help {
-            let start = (*scroll).min(HELP.len().saturating_sub(usize::from(self.height)));
-            *scroll = start;
-            for (y, &(keys, action)) in HELP.iter().skip(start).take(self.height.into()).enumerate()
-            {
-                let line = Line::from(vec![format!(" {keys:<14}").cyan().bold(), action.into()]);
-                frame.render_widget(line, Rect::new(area.x, area.y + y as u16, area.width, 1));
-            }
-            frame.render_widget(
-                " F1 / q / Esc  close help    j/k  scroll "
-                    .black()
-                    .on_cyan(),
-                Rect::new(area.x, area.bottom() - 1, area.width, 1),
-            );
+            super::help::draw(frame, scroll);
             return;
         }
 
@@ -110,7 +98,7 @@ impl Pager {
             } else if self.following {
                 " FOLLOW  ^C stop ".black().on_green().bold()
             } else {
-                " flowless ".black().on_cyan().bold()
+                Span::default()
             },
             if let Some(location) = &self.location {
                 format!("  {location}   {} cols   ", self.columns)
@@ -138,7 +126,12 @@ impl Pager {
             } else {
                 Span::default()
             },
-            ":h help   / ? search   q quit   F follow   j/k row   e/y 5 rows   h/l column   ←/→ pan".gray(),
+            if self.copyable_selection().is_some() {
+                ":h help   c copy"
+            } else {
+                ":h help"
+            }
+            .gray(),
         ])
         .bg(Color::Indexed(236));
         frame.render_widget(status, Rect::new(area.x, area.bottom() - 1, area.width, 1));
@@ -238,42 +231,3 @@ fn draw_slice(frame: &mut Frame, rect: Rect, line: &Line<'_>, left: usize) {
         pos = end;
     }
 }
-
-const HELP: &[(&str, &str)] = &[
-    ("j / k", "One row forward / back (also Down / Up)"),
-    ("e / y", "Five rows forward / back"),
-    ("J / K", "One row forward / back, even past file edges"),
-    ("E / Y", "Five rows forward / back, even past file edges"),
-    ("/ and ?", "Search forward / backward with a regex"),
-    ("n / N", "Repeat search / reverse direction"),
-    ("Esc / Ctrl+H", "Clear highlights while browsing"),
-    ("Esc / Ctrl+C", "Cancel prompt or interrupt search"),
-    ("Enter", "Search (empty repeats the last pattern)"),
-    ("Up / Down", "Browse search history in the prompt"),
-    ("Left / Right", "Move the prompt cursor"),
-    ("Ctrl+A / E", "Prompt start / end (also Home / End)"),
-    ("Ctrl+U / W", "Erase to start / erase previous word"),
-    (":h / :help", "Open help with Enter (also F1)"),
-    ("P", "Toggle pretty-printing"),
-    ("Left drag", "Highlight lines and select text"),
-    ("Right-click", "Show Copy on highlighted text"),
-    ("c", "Copy the selected text"),
-    ("Wheel", "Scroll one row, even past file edges"),
-    ("h / l", "Previous / next column"),
-    (
-        "Left / Right",
-        "Pan one table field or half a display column",
-    ),
-    ("0 / $", "Pan to the start / end of visible lines"),
-    ("S", "Toggle wrapping and reset horizontal position"),
-    ("d / u", "Half a screen forward / back"),
-    ("f / b", "Full screen forward / back"),
-    ("Space / PgDn", "Next screen"),
-    ("PgUp", "Previous screen"),
-    ("g / G", "Start / end (also Home / End)"),
-    ("Enter", "One row forward"),
-    ("q / Esc", "Quit the pager or close help"),
-    ("F", "Follow new lines / stop following"),
-    ("Ctrl+C / ^X", "Stop following (Esc also works)"),
-    ("Ctrl+C", "Quit when not following"),
-];

@@ -69,6 +69,14 @@ impl Prompt {
                 .next()
                 .map_or(0, str::len);
         match key.code {
+            Tab if self.prefix == ':'
+                && self.cursor == self.text.len()
+                && !self.text.is_empty()
+                && "help".starts_with(&self.text) =>
+            {
+                self.text.push_str(&"help"[self.cursor..]);
+                self.cursor = self.text.len();
+            }
             Left => self.cursor = prev,
             Right => self.cursor = next,
             Home | Char('a') if ctrl || key.code == Home => self.cursor = 0,

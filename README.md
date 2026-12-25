@@ -182,6 +182,10 @@ For pipes and unknown extensions, `-p` defaults to JSON.
 | `json` | Indented objects and arrays with original key order, duplicate keys, escapes, and number spelling. |
 | `jsonl`, `ndjson` | Each line formatted independently. Malformed records stay visible. |
 
+CSV and TSV tables start with wrapping off each time you enter pretty mode.
+Use Left and Right to pan by field or press `S` to wrap long rows. Press
+`P` to return to the original text with its previous wrapping setting.
+
 CSV and TSV tables show likely headers in bold cyan and booleans in blue.
 A first row of nonempty text labels is treated as a header when more
 rows follow. Numeric columns align to the right, including decimals,
