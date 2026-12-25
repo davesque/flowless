@@ -345,6 +345,31 @@ fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
 }
 
 #[test]
+fn wheel_burst_crosses_cached_csv_pages_before_the_next_key() {
+    let mut file = NamedTempFile::with_suffix(".csv").unwrap();
+    writeln!(file, "Label,Value,Padding").unwrap();
+    for i in 1..=1500 {
+        writeln!(file, "record-{i:04},{i},{}", "x".repeat(240)).unwrap();
+    }
+    let mut term = Terminal::start(flowless().arg("-pS").arg(file.path()));
+    term.expect("record-0001");
+    let mut burst = b"\x1b[<65;1;1M".repeat(60);
+    burst.push(b'j');
+    term.pty.write_all(&burst).unwrap();
+    term.expect("record-0066");
+    assert!(
+        term.parser
+            .screen()
+            .contents()
+            .lines()
+            .nth(2)
+            .unwrap()
+            .starts_with("record-0061")
+    );
+    term.quit();
+}
+
+#[test]
 fn mouse_wheel_shows_padding_at_both_edges() {
     let mut file = NamedTempFile::new().unwrap();
     for n in 1..=8 {

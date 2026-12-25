@@ -85,7 +85,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
         pager.selection_style = Style::default().add_modifier(Modifier::UNDERLINED);
     }
     let mut document = Document::open(input, mode, options.syntax(), options.settings())?;
-    let events = Events::new(&document);
+    let mut events = Events::new(&document);
     let mut redraw = true;
     while !document.empty_pipe() {
         redraw |= document.refresh(&mut pager, terminal.size()?.into())?;

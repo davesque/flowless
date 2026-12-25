@@ -133,6 +133,12 @@ impl Pager {
         self.columns as isize * self.body_height() as isize
     }
 
+    // The file window keeps one screen available for backward movement.
+    // Refresh it before a wheel burst can outrun the cached rows.
+    pub fn wheel_batch_limit(&self) -> usize {
+        self.capacity().clamp(1, 128) as usize
+    }
+
     fn visible_range(&self) -> std::ops::Range<usize> {
         let start = self.top.max(0) as usize;
         let end = (self.top + self.capacity()) as usize;

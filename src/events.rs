@@ -17,13 +17,14 @@ use std::{
 // A pipe and the controlling terminal can both block indefinitely. Keep
 // exactly one terminal reader, including after the pipe reaches EOF.
 pub struct Events {
+    pending: Option<Event>,
     keys: Option<crossbeam_channel::Receiver<io::Result<Event>>>,
 }
 
 impl Events {
     pub fn new(doc: &Document) -> Self {
         let keys = doc.chunks().map(|_| {
-            let (tx, rx) = crossbeam_channel::bounded(1);
+            let (tx, rx) = crossbeam_channel::bounded(128);
             thread::spawn(move || {
                 loop {
                     let event = event::read();
@@ -35,10 +36,16 @@ impl Events {
             });
             rx
         });
-        Self { keys }
+        Self {
+            keys,
+            pending: None,
+        }
     }
 
-    fn wait(&self, doc: &Document, following: bool) -> io::Result<Option<Event>> {
+    fn wait(&mut self, doc: &Document, following: bool) -> io::Result<Option<Event>> {
+        if let Some(event) = self.pending.take() {
+            return Ok(Some(event));
+        }
         if let Some(keys) = &self.keys {
             if let Some(chunks) = doc.chunks() {
                 // Readiness leaves the chunk queued for the bounded batch drain.
@@ -64,7 +71,18 @@ impl Events {
         event::read().map(Some)
     }
 
-    pub fn dispatch(&self, document: &Document, pager: &mut Pager) -> io::Result<Action> {
+    fn ready(&self) -> io::Result<Option<Event>> {
+        if let Some(keys) = &self.keys {
+            return keys.try_recv().ok().transpose();
+        }
+        // Crossterm's Unix TTY reader skips buffered input for a zero timeout.
+        if event::poll(Duration::from_micros(100))? {
+            return event::read().map(Some);
+        }
+        Ok(None)
+    }
+
+    pub fn dispatch(&mut self, document: &Document, pager: &mut Pager) -> io::Result<Action> {
         let Some(event) = self.wait(document, pager.following)? else {
             return Ok(Action::Idle);
         };
@@ -76,6 +94,27 @@ impl Events {
             }
             Event::Mouse(mouse) if mouse.kind == event::MouseEventKind::Moved => {
                 return Ok(Action::Idle);
+            }
+            Event::Mouse(mouse)
+                if matches!(
+                    mouse.kind,
+                    event::MouseEventKind::ScrollUp | event::MouseEventKind::ScrollDown
+                ) =>
+            {
+                // Redraw before hit-testing a click or handling another command.
+                let limit = pager.wheel_batch_limit();
+                pager.mouse(mouse, clipboard::copy);
+                for _ in 1..limit {
+                    match self.ready()? {
+                        Some(Event::Mouse(next)) if next.kind == mouse.kind => {
+                            pager.mouse(next, clipboard::copy)
+                        }
+                        other => {
+                            self.pending = other;
+                            break;
+                        }
+                    }
+                }
             }
             Event::Mouse(mouse) => pager.mouse(mouse, clipboard::copy),
             _ => {}
@@ -110,7 +149,10 @@ mod tests {
         )
         .unwrap();
         let (keys, events) = crossbeam_channel::bounded(1);
-        let events = Events { keys: Some(events) };
+        let mut events = Events {
+            keys: Some(events),
+            pending: None,
+        };
         let mut pager = Pager::new(Default::default(), None);
         tx.send(Ok(vec![b'a'])).unwrap();
         assert!(matches!(
@@ -131,6 +173,58 @@ mod tests {
     }
 
     #[test]
+    fn wheel_bursts_share_a_redraw_and_preserve_direction_changes_and_keys() {
+        use event::{
+            MouseEvent,
+            MouseEventKind::*,
+        };
+        use ratatui::{
+            layout::Rect,
+            text::Text,
+        };
+        let doc = Document::open(
+            Input::Closed,
+            ColorMode::Auto,
+            Syntax::Off,
+            Settings::default(),
+        )
+        .unwrap();
+        let (tx, rx) = crossbeam_channel::bounded(16);
+        let mut events = Events {
+            keys: Some(rx),
+            pending: None,
+        };
+        let mut pager = Pager::new(Text::from("row\n".repeat(30)), Some(1));
+        let area = Rect::new(0, 0, 60, 5);
+        assert_eq!(pager.visible_lines(area), 4);
+        for kind in [
+            ScrollDown, ScrollDown, ScrollDown, ScrollDown, ScrollDown, ScrollDown, ScrollUp,
+            ScrollUp,
+        ] {
+            tx.send(Ok(Event::Mouse(MouseEvent {
+                kind,
+                column: 0,
+                row: 0,
+                modifiers: event::KeyModifiers::NONE,
+            })))
+            .unwrap();
+        }
+        tx.send(Ok(Event::Key(event::KeyCode::Char('q').into())))
+            .unwrap();
+        for last in [8, 10, 8] {
+            assert!(matches!(
+                events.dispatch(&doc, &mut pager).unwrap(),
+                Action::Redraw
+            ));
+            assert_eq!(pager.visible_lines(area), last);
+        }
+        assert!(matches!(
+            events.dispatch(&doc, &mut pager).unwrap(),
+            Action::Quit
+        ));
+    }
+
+    #[test]
     fn pipe_readiness_prioritizes_keys_without_consuming_data() {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let mut doc = Document::open(
@@ -141,7 +235,10 @@ mod tests {
         )
         .unwrap();
         let (keys, events) = crossbeam_channel::bounded(1);
-        let events = Events { keys: Some(events) };
+        let mut events = Events {
+            keys: Some(events),
+            pending: None,
+        };
         tx.send(Ok(b"one".to_vec())).unwrap();
         let key = Event::Resize(120, 40);
         keys.send(Ok(key.clone())).unwrap();
