@@ -42,6 +42,7 @@ pub struct Pager {
     pub formatted: bool,
     chop: bool,
     left: usize,
+    pan_column: usize,
     help: Option<usize>,
     rows: Vec<Row>,
     selection: Option<Selection>,
@@ -72,6 +73,7 @@ impl Pager {
             formatted: false,
             chop: false,
             left: 0,
+            pan_column: 0,
             help: None,
             rows: Vec::new(),
             selection: None,
@@ -173,28 +175,47 @@ impl Pager {
         if self.chop != chop {
             self.chop = chop;
             self.left = 0;
+            self.pan_column = 0;
             // Rebuild on the next draw, keeping the first visible source line.
             self.width = 0;
         }
     }
 
+    fn column_starts(&self) -> Option<&[usize]> {
+        self.visible()
+            .find_map(|row| self.document.lines[row.source].source.column_starts())
+    }
+
     fn pan(&mut self, right: bool) {
         let width = usize::from(self.width);
-        let step = (width / 2).max(1);
-        if right {
-            if !self.chop {
-                if !self
+        if !self.chop {
+            if !right
+                || !self
                     .visible()
                     .any(|row| layout::line_width(&self.document.lines[row.source]) > width)
-                {
-                    return;
-                }
-                self.set_chop(true);
+            {
+                return;
             }
-            self.left = self.left.saturating_add(step);
-        } else {
-            self.left = self.left.saturating_sub(step);
+            self.set_chop(true);
         }
+
+        if let Some(starts) = self.column_starts() {
+            let column = if right {
+                (self.pan_column + 1).min(starts.len() - 1)
+            } else {
+                self.pan_column.saturating_sub(1)
+            };
+            self.left = starts[column];
+            self.pan_column = column;
+            return;
+        }
+
+        let step = (width / 2).max(1);
+        self.left = if right {
+            self.left.saturating_add(step)
+        } else {
+            self.left.saturating_sub(step)
+        };
     }
 
     fn handle(&mut self, key: KeyEvent) -> bool {

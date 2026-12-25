@@ -44,7 +44,7 @@ including wrapped continuations.
 | `J` / `K` | Forward / back one row, even past the file edges |
 | `E` / `Y` | Forward / back five rows, even past the file edges |
 | `h` / `l` | Back / forward one column |
-| Left / Right | Pan all columns left / right by half a column width |
+| Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a display column in other views |
 | `S` | Toggle line wrapping and reset horizontal position |
 | `?` | Show or close help. Use `j` and `k` to scroll help |
 | `d` / `u` | Forward / back half a screen |

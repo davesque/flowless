@@ -185,7 +185,10 @@ const HELP: &[(&str, &str)] = &[
     ("c", "Copy the selected text"),
     ("Wheel", "Scroll one row, even past file edges"),
     ("h / l", "Previous / next column"),
-    ("Left / Right", "Pan long lines by half a column"),
+    (
+        "Left / Right",
+        "Pan one table field or half a display column",
+    ),
     ("S", "Toggle wrapping and reset horizontal position"),
     ("d / u", "Half a screen forward / back"),
     ("f / b", "Full screen forward / back"),

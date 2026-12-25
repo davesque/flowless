@@ -664,8 +664,8 @@ mod mouse {
         pager.handle(KeyCode::Right.into());
         let mut screen = Terminal::new(TestBackend::new(10, 3)).unwrap();
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
-        assert_eq!(frame.buffer[(0, 0)].symbol(), "F");
-        assert_eq!(frame.buffer[(0, 1)].symbol(), "f");
+        assert_eq!(frame.buffer[(0, 0)].symbol(), "V");
+        assert_eq!(frame.buffer[(4, 1)].symbol(), "9");
         assert_eq!(pager.capacity(), 1);
         pager.layout(Rect::new(0, 0, 10, 2));
         assert_eq!(pager.pinned_at(pager.top), 0);
@@ -998,4 +998,41 @@ fn deferred_patch_pairs_changes_across_the_visible_prefix_and_keeps_selection() 
             .unwrap()
             .text
     );
+}
+
+#[test]
+fn table_arrows_snap_to_field_edges_and_stop_at_both_ends() {
+    use crate::pretty::{
+        Format,
+        Settings,
+    };
+    for format in [Format::Csv, Format::Tsv] {
+        let data = "界界,Qty,Note\nx,1,abc\ny,1200,def\n";
+        let data = if format == Format::Tsv {
+            data.replace(',', "\t")
+        } else {
+            data.to_owned()
+        };
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.update(
+            Decoder::new(ColorMode::Never)
+                .view(data.as_bytes(), true, Settings { format, indent: 3 })
+                .unwrap()
+                .unwrap(),
+        );
+        let area = Rect::new(0, 0, 10, 6);
+        pager.layout(area);
+        for (key, expected) in [
+            (KeyCode::Right, 7),
+            (KeyCode::Right, 14),
+            (KeyCode::Right, 14),
+            (KeyCode::Left, 7),
+            (KeyCode::Left, 0),
+            (KeyCode::Left, 0),
+        ] {
+            pager.handle(key.into());
+            pager.layout(area);
+            assert_eq!(pager.left, expected);
+        }
+    }
 }

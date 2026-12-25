@@ -291,6 +291,7 @@ impl Window {
             pager.update(DocumentUpdate::default());
             pager.top = 0;
             pager.left = 0;
+            pager.pan_column = 0;
             pager.formatted = false;
             if self.cache.len == 0 {
                 pager.location = None;

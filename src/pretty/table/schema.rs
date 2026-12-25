@@ -40,6 +40,7 @@ pub(super) struct Column {
 #[derive(Default, Clone)]
 pub struct TableLayout {
     pub(super) columns: Vec<Column>,
+    pub(super) starts: Arc<[usize]>,
     limit: Option<u64>,
     pub revision: usize,
     // Retain just the labels so a later page can widen the pinned header.
@@ -65,6 +66,17 @@ impl TableLayout {
         }
         self.limit = Some(limit);
         if self.columns != table.columns {
+            // Share terminal-cell offsets across rows, including numeric left padding.
+            let mut offset = 0;
+            self.starts = table
+                .columns
+                .iter()
+                .map(|column| {
+                    let start = offset;
+                    offset += column.width + table.gap;
+                    start
+                })
+                .collect();
             self.columns.clone_from(&table.columns);
             self.revision += 1;
         }

@@ -131,7 +131,15 @@ impl Pager {
             }
             self.clamp_top();
         }
-        if self.left > 0 {
+        // Preserve the data column when a later page widens an earlier field.
+        if self.left > 0
+            && let Some(starts) = self.column_starts()
+        {
+            let column = self.pan_column.min(starts.len() - 1);
+            self.left = starts[column];
+            self.pan_column = column;
+        } else if self.left > 0 {
+            self.pan_column = 0;
             let widest = self
                 .visible()
                 .map(|row| row.line.width())

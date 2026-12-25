@@ -138,6 +138,7 @@ impl Settings {
             }
             let next = rest.trim_start_matches(['\r', '\n']);
             let row = TableRow {
+                starts: candidate.starts.clone(),
                 header,
                 source: Arc::from(&source[..source.len() - next.len()]),
                 record,

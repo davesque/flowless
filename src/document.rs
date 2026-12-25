@@ -50,6 +50,13 @@ impl SourceMap {
         }
     }
 
+    pub fn column_starts(&self) -> Option<&[usize]> {
+        match self {
+            Self::Identity => None,
+            Self::Table(row) => Some(&row.starts),
+        }
+    }
+
     pub fn header(&self) -> Option<bool> {
         match self {
             Self::Identity => None,

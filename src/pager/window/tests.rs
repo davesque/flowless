@@ -824,3 +824,34 @@ fn explicit_syntax_realigns_only_mapped_pages() {
     assert_eq!(lines[2047].source, SourceMap::Identity);
     assert_eq!(lines.last().unwrap().to_string(), "longer  word");
 }
+
+#[test]
+fn pan_stays_on_the_same_field_when_a_later_page_widens_the_first_column() {
+    let mut file = tempfile().unwrap();
+    write!(file, "A,B,C\n{}longer,2,last\n", "x,1,keep\n".repeat(1000)).unwrap();
+    let mut window = Window::new(
+        file,
+        ColorMode::Auto,
+        Syntax::Off,
+        Settings {
+            format: Format::Csv,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    pager.set_chop(true);
+    let area = Rect::new(0, 0, 6, 5);
+    window.sync(&mut pager, area).unwrap();
+    pager.handle(KeyCode::Right.into());
+    pager.layout(area);
+    assert_eq!(pager.left, 3);
+
+    let edge = window.cache.pages().back().unwrap().end;
+    window.load(edge, false, &mut pager).unwrap();
+    pager.layout(area);
+    assert_eq!(pager.left, 8);
+    pager.handle(KeyCode::Left.into());
+    assert_eq!(pager.left, 0);
+}

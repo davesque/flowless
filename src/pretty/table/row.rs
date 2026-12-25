@@ -21,6 +21,7 @@ pub(super) struct Field {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TableRow {
     pub header: bool,
+    pub starts: Arc<[usize]>,
     pub(super) source: Arc<str>,
     pub(super) record: Arc<StringRecord>,
     pub(super) fields: Vec<Field>,
@@ -47,6 +48,7 @@ impl TableRow {
         }
         (
             Self {
+                starts: layout.starts.clone(),
                 source: self.source.clone(),
                 record: self.record.clone(),
                 fields,
