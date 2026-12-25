@@ -384,6 +384,32 @@ fn mouse_drag_waits_for_menu_copy_and_reports_clipboard_errors() {
 }
 
 #[test]
+fn table_drag_can_return_from_the_header_before_release() {
+    let mut file = NamedTempFile::with_suffix(".csv").unwrap();
+    writeln!(file, "Item,Qty").unwrap();
+    for i in 1..=12 {
+        writeln!(file, "item{i:02},{i}").unwrap();
+    }
+    let mut term = Terminal::start(flowless().args(["-p", "--no-color"]).arg(file.path()));
+    term.expect("item01");
+    term.key(b'j');
+    term.expect("item07");
+    // From the sixth data row, drag through the rule and header, then
+    // return to the fourth data row before releasing the mouse.
+    term.pty
+        .write_all(b"\x1b[<0;9;8M\x1b[<32;5;2M\x1b[<32;5;1M\x1b[<32;1;6M\x1b[<0;1;6m")
+        .unwrap();
+    term.expect("c copy");
+    for row in 0..8 {
+        assert_eq!(
+            term.parser.screen().cell(row, 0).unwrap().underline(),
+            row >= 5
+        );
+    }
+    term.quit();
+}
+
+#[test]
 fn wheel_burst_crosses_cached_csv_pages_before_the_next_key() {
     let mut file = NamedTempFile::with_suffix(".csv").unwrap();
     writeln!(file, "Label,Value,Padding").unwrap();
@@ -395,7 +421,7 @@ fn wheel_burst_crosses_cached_csv_pages_before_the_next_key() {
     let mut burst = b"\x1b[<65;1;1M".repeat(60);
     burst.push(b'j');
     term.pty.write_all(&burst).unwrap();
-    term.expect("record-0066");
+    term.expect("record-0067");
     assert!(
         term.parser
             .screen()
@@ -403,7 +429,7 @@ fn wheel_burst_crosses_cached_csv_pages_before_the_next_key() {
             .lines()
             .nth(2)
             .unwrap()
-            .starts_with("record-0061")
+            .starts_with("record-0062")
     );
     term.quit();
 }
@@ -579,7 +605,12 @@ fn pretty_toggle_formats_config_files_and_tables_and_restores_original() {
     for (ext, raw, pretty) in [
         (".yaml", "key:\n      name: test", "key:\n  name: test"),
         (".toml", "key=3", "key = 3"),
-        (".csv", "a,b\nlong,c", "a     b\nlong  c"),
+        (".csv", "1,b\nlong,c", "1     b\nlong  c"),
+        (
+            ".csv",
+            "a,b\nlong,c",
+            &format!("a     b\n{}\nlong  c", "─".repeat(100)),
+        ),
         (
             ".xml",
             "<outer><inner/></outer>",
@@ -662,9 +693,9 @@ fn pretty_csv_and_tsv_share_header_and_body_colors() {
         let screen = term.parser.screen();
         assert_eq!(screen.cell(0, 0).unwrap().fgcolor(), Color::Idx(6));
         assert!(screen.cell(0, 0).unwrap().bold());
-        assert_eq!(screen.cell(1, 0).unwrap().fgcolor(), Color::Default);
-        assert_eq!(screen.cell(1, 6).unwrap().fgcolor(), Color::Default);
-        assert_eq!(screen.cell(1, 9).unwrap().fgcolor(), Color::Idx(4));
+        assert_eq!(screen.cell(2, 0).unwrap().fgcolor(), Color::Default);
+        assert_eq!(screen.cell(2, 6).unwrap().fgcolor(), Color::Default);
+        assert_eq!(screen.cell(2, 9).unwrap().fgcolor(), Color::Idx(4));
         term.quit();
     }
 }
@@ -687,7 +718,7 @@ fn wide_tables_keep_columns_aligned_across_both_panes() {
         for left in [0, 112] {
             assert_eq!(
                 screen.cell(row, left + 15).unwrap().contents(),
-                "M",
+                if row == 1 { "─" } else { "M" },
                 "row {row}, left {left}"
             );
         }
@@ -702,7 +733,7 @@ fn wide_tables_keep_columns_aligned_across_both_panes() {
     }
     term.key(b'g');
     term.expect("bytes 1–");
-    assert_ne!(term.parser.screen().cell(1, 0).unwrap().contents(), "─");
+    assert_eq!(term.parser.screen().cell(1, 0).unwrap().contents(), "─");
     assert_eq!(term.parser.screen().cell(0, 15).unwrap().contents(), "M");
     term.quit();
 }
@@ -769,12 +800,12 @@ fn pretty_tables_start_unwrapped_on_open_and_toggle() {
                 .screen()
                 .contents()
                 .lines()
-                .nth(2)
+                .nth(3)
                 .unwrap()
                 .starts_with("second")
         );
         term.key(b'S');
-        term.expect("1–4 / 4");
+        term.expect("1–3 / 3");
         term.key(b'P');
         term.expect("1–4 / 4");
         term.key(b'P');

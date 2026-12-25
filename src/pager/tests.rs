@@ -615,19 +615,19 @@ mod mouse {
                     .unwrap(),
             );
             pager.layout(Rect::new(0, 0, 40, 8));
-            send(&mut pager, Down(Left), (0, 1));
-            assert_eq!(release_and_copy(&mut pager, (39, 2)), records);
-            send(&mut pager, Down(Left), (39, 2));
-            send(&mut pager, Up(Left), (0, 1));
-            send(&mut pager, Down(Right), (2, 1));
+            send(&mut pager, Down(Left), (0, 2));
+            assert_eq!(release_and_copy(&mut pager, (39, 3)), records);
+            send(&mut pager, Down(Left), (39, 3));
+            send(&mut pager, Up(Left), (0, 2));
+            send(&mut pager, Down(Right), (2, 2));
             let mut copied = String::new();
             pager.key(KeyCode::Enter.into(), |s| {
                 copied.push_str(s);
                 Ok(())
             });
             assert_eq!(copied, records);
-            send(&mut pager, Down(Left), (4, 1));
-            assert_eq!(release_and_copy(&mut pager, (6, 1)), "one");
+            send(&mut pager, Down(Left), (4, 2));
+            assert_eq!(release_and_copy(&mut pager, (6, 2)), "one");
             pager.update(
                 decoder
                     .view(data.as_bytes(), false, settings)
@@ -645,7 +645,43 @@ mod mouse {
     }
 
     #[test]
-    fn pinned_headers_and_rules_are_outside_selection_in_each_pane() {
+    fn auto_panes_count_data_rows_and_search_the_original_header_once() {
+        let mut pager = Pager::new(Text::default(), None);
+        pager.set_chop(true);
+        pager.update(
+            Decoder::default()
+                .view(
+                    b"Item,Qty\nfirst,1\nsecond,2\nItem,3\nlast,4\n",
+                    true,
+                    crate::pretty::Settings {
+                        format: crate::pretty::Format::Csv,
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .unwrap(),
+        );
+        let area = Rect::new(0, 0, 130, 6);
+        pager.layout(area);
+        assert_eq!((pager.panes, pager.capacity()), (2, 6));
+        pager.start_search("Item".into(), false);
+        for expected in [0, 3, 0] {
+            pager.run_search(None, || Ok(false)).unwrap();
+            assert_eq!(pager.search.current.unwrap().line, expected);
+            if expected == 3 {
+                pager.layout(Rect::new(0, 0, 80, 6));
+            }
+            pager.repeat_search(false);
+        }
+        press(&mut pager, 'K');
+        assert!(!pager.original_header());
+        assert_eq!(pager.top, -1);
+        press(&mut pager, 'g');
+        assert!(pager.original_header());
+    }
+
+    #[test]
+    fn pinned_header_prefix_stays_anchored_while_scrolling() {
         use crate::pretty::{
             Format,
             Settings,
@@ -669,32 +705,55 @@ mod mouse {
                 .unwrap(),
         );
         let mut screen = Terminal::new(TestBackend::new(41, 7)).unwrap();
-        screen.draw(|f| pager.draw(f)).unwrap();
-        assert_eq!(pager.capacity(), 12);
-        send(&mut pager, Down(Left), (0, 0));
-        assert_eq!(release_and_copy(&mut pager, (3, 0)), "Item");
-        press(&mut pager, 'j');
         let frame = screen.draw(|f| pager.draw(f)).unwrap();
         assert_eq!(pager.capacity(), 8);
         for x in [0, 21] {
             assert_eq!(frame.buffer[(x, 0)].symbol(), "I");
             assert_eq!(frame.buffer[(x, 1)].symbol(), "─");
-            assert_eq!(frame.buffer[(x, 1)].fg, Color::DarkGray);
-            for y in [0, 1] {
-                send(&mut pager, Down(Left), (x, y));
-                send(&mut pager, Up(Left), (x + 2, 2));
-                assert!(pager.selection.is_none());
-            }
         }
+        assert_eq!(frame.buffer[(2, 2)].symbol(), "1");
+        assert_eq!(frame.buffer[(23, 2)].symbol(), "5");
+        for pos in [(0, 1), (21, 1)] {
+            send(&mut pager, Down(Left), pos);
+            assert!(pager.selection.is_none());
+        }
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release_and_copy(&mut pager, (3, 0)), "Item");
+        send(&mut pager, Down(Left), (0, 0));
+        let expected = "Item,Qty\nr01,1\nr02,2";
+        assert_eq!(release_and_copy(&mut pager, (19, 3)), expected);
+        press(&mut pager, 'j');
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(pager.capacity(), 8);
+        assert_eq!(frame.buffer[(2, 2)].symbol(), "2");
+        assert_eq!(frame.buffer[(23, 2)].symbol(), "6");
+        for x in [0, 21] {
+            assert_eq!(frame.buffer[(x, 0)].symbol(), "I");
+            assert_ne!(frame.buffer[(x, 0)].bg, pager.selection_style.bg.unwrap());
+            assert_eq!(frame.buffer[(x, 1)].fg, Color::DarkGray);
+        }
+        let mut copied = String::new();
+        pager.key(KeyCode::Char('c').into(), |s| {
+            copied.push_str(s);
+            Ok(())
+        });
+        assert_eq!(copied, expected);
+        press(&mut pager, 'k');
+        let frame = screen.draw(|f| pager.draw(f)).unwrap();
+        assert_eq!(frame.buffer[(0, 0)].bg, pager.selection_style.bg.unwrap());
+        assert_ne!(frame.buffer[(21, 0)].bg, pager.selection_style.bg.unwrap());
         send(&mut pager, Down(Left), (0, 5));
         assert_eq!(release_and_copy(&mut pager, (30, 2)), "r04,4\nr05,5");
+        send(&mut pager, ScrollDown, (0, 2));
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release_and_copy(&mut pager, (3, 0)), "Item");
         press(&mut pager, 'G');
         screen.draw(|f| pager.draw(f)).unwrap();
         send(&mut pager, Down(Left), (21, 5));
         assert_eq!(release_and_copy(&mut pager, (34, 5)), "r20,20");
         press(&mut pager, 'g');
         screen.draw(|f| pager.draw(f)).unwrap();
-        assert_eq!(pager.capacity(), 12);
+        assert_eq!(pager.capacity(), 8);
         pager.update(
             decoder
                 .view(data.as_bytes(), false, settings)
@@ -704,6 +763,131 @@ mod mouse {
         press(&mut pager, 'j');
         screen.draw(|f| pager.draw(f)).unwrap();
         assert_eq!(pager.capacity(), 12);
+    }
+
+    #[test]
+    fn dragging_over_table_headers_pins_to_each_pane_and_resumes_in_data() {
+        use crate::pretty::{
+            Format,
+            Settings,
+        };
+        for (format, sep) in [(Format::Csv, ","), (Format::Tsv, "\t")] {
+            let data = format!(
+                "Item{sep}Qty\n{}",
+                (1..=12)
+                    .map(|n| format!("r{n:02}{sep}{n}\n"))
+                    .collect::<String>()
+            );
+            let mut pager = Pager::new(Text::default(), Some(2));
+            pager.set_chop(true);
+            pager.update(
+                Decoder::default()
+                    .view(
+                        data.as_bytes(),
+                        true,
+                        Settings {
+                            format,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap(),
+            );
+            pager.layout(Rect::new(0, 0, 41, 7));
+            press(&mut pager, 'j');
+
+            for (x, first) in [(0, 2), (21, 6)] {
+                send(&mut pager, Down(Left), (x + 19, 5));
+                for pos in [(x + 12, 1), (x + 18, 0), (x, 1)] {
+                    send(&mut pager, Drag(Left), pos);
+                    assert_eq!(pager.highlight(&pager.rows[first - 1]), 0..20);
+                    assert!(pager.copyable_selection().is_none());
+                }
+                send(&mut pager, Drag(Left), (x, 4));
+                assert!(pager.highlight(&pager.rows[first - 1]).is_empty());
+                let records = |start| {
+                    (start..=first + 3)
+                        .map(|n| format!("r{n:02}{sep}{n}"))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                assert_eq!(release_and_copy(&mut pager, (x, 4)), records(first + 2));
+
+                send(&mut pager, Down(Left), (x + 19, 5));
+                assert_eq!(release_and_copy(&mut pager, (x + 15, 0)), records(first));
+
+                let header = (x + 6, 0);
+                let end = (x + 19, 5);
+                for (a, b) in [(header, end), (end, header)] {
+                    send(&mut pager, Down(Left), a);
+                    assert_eq!(
+                        release_and_copy(&mut pager, b),
+                        format!("Qty\n{}", records(first))
+                    );
+                }
+                send(&mut pager, Down(Left), header);
+                assert_eq!(release_and_copy(&mut pager, (x + 7, 0)), "Qt");
+                send(&mut pager, Down(Right), (x + 7, 0));
+                assert!(pager.menu.is_some());
+                pager.key(KeyCode::Esc.into(), |_| Ok(()));
+            }
+
+            let previous = format!("r03{sep}3\nr04{sep}4\nr05{sep}5");
+            for (a, b) in [((0, 3), (27, 0)), ((27, 0), (0, 3)), ((0, 3), (27, 1))] {
+                send(&mut pager, Down(Left), a);
+                assert_eq!(release_and_copy(&mut pager, b), previous);
+                assert!(pager.header_highlight(1, &pager.header_rows[0]).is_empty());
+            }
+            send(&mut pager, Down(Left), (0, 3));
+            send(&mut pager, Drag(Left), (27, 0));
+            assert_eq!(
+                release_and_copy(&mut pager, (40, 2)),
+                format!("{previous}\nr06{sep}6")
+            );
+
+            press(&mut pager, 'g');
+            for _ in 0..2 {
+                send(&mut pager, ScrollUp, (0, 2));
+            }
+            send(&mut pager, Down(Left), (6, 0));
+            assert_eq!(
+                release_and_copy(&mut pager, (19, 5)),
+                format!("Qty\nr01{sep}1\nr02{sep}2")
+            );
+        }
+    }
+
+    #[test]
+    fn pinned_header_keeps_original_encoding_outside_the_cached_pages() {
+        use crate::{
+            pager::window::Window,
+            pretty::{
+                Format,
+                Settings,
+            },
+            syntax::Syntax,
+        };
+        use std::io::Write;
+
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(b"\"Name\",Qty\r\n").unwrap();
+        file.write_all(&b"item,5\r\n".repeat(40000)).unwrap();
+        let settings = Settings {
+            format: Format::Csv,
+            ..Default::default()
+        };
+        let mut window = Window::new(file, ColorMode::Never, Syntax::Off, settings).unwrap();
+        let mut pager = Pager::new(Text::default(), Some(1));
+        pager.pretty = true;
+        pager.following = true;
+        window.sync(&mut pager, Rect::new(0, 0, 41, 7)).unwrap();
+        assert_eq!(pager.document.lines[0].source.header(), Some(false));
+
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(
+            release_and_copy(&mut pager, (19, 2)),
+            "\"Name\",Qty\r\nitem,5"
+        );
     }
 
     #[test]
@@ -737,14 +921,17 @@ mod mouse {
         assert_eq!(frame.buffer[(4, 1)].symbol(), "9");
         assert_eq!(pager.capacity(), 1);
         pager.layout(Rect::new(0, 0, 10, 2));
-        assert_eq!(pager.pinned_at(pager.top), 0);
+        assert_eq!(pager.pinned(), 0);
         pager.set_chop(false);
         press(&mut pager, 'g');
         pager.layout(Rect::new(0, 0, 10, 6));
+        assert_eq!(pager.pinned(), 3);
+        send(&mut pager, Down(Left), (0, 0));
+        assert_eq!(release_and_copy(&mut pager, (9, 1)), "ABCDEFGHIJKL\tValue");
         press(&mut pager, 'j');
-        assert_eq!(pager.pinned_at(pager.top), 0);
-        press(&mut pager, 'j');
-        assert_eq!(pager.pinned_at(pager.top), 2);
+        assert_eq!(pager.pinned(), 3);
+        pager.layout(Rect::new(0, 0, 10, 3));
+        assert_eq!(pager.pinned(), 0);
     }
 
     #[test]

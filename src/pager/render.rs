@@ -31,7 +31,7 @@ impl Pager {
             return;
         }
 
-        let pinned = self.pinned_at(self.top);
+        let pinned = self.pinned();
         let overscrolled = self.top < 0 || self.top > self.end();
         let mut matches = Vec::new();
         let mut matched_line = None;
@@ -43,25 +43,23 @@ impl Pager {
                     frame.render_widget("│".dark_gray(), Rect::new(x - 1, area.y + y, 1, 1));
                 }
                 let rect = Rect::new(x, area.y + y, self.width, 1);
-                if y < pinned {
-                    if y == 0 {
-                        let header = self.header.as_deref().unwrap();
-                        draw_slice(frame, rect, header, self.left);
-                        if self.search.highlighted {
-                            let marks = self.search.highlights(usize::MAX, &header.to_string());
-                            self.draw_matches(frame, rect, self.left, &marks);
-                        }
-                    } else {
+                let row = if y < pinned {
+                    let Some(row) = self.header_rows.get(y as usize) else {
                         frame.render_widget("─".repeat(self.width as usize).dark_gray(), rect);
-                    }
-                    continue;
-                }
-                let index = first + (y - pinned) as isize;
-                if index >= 0
-                    && let Some(row) = self.rows.get(index as usize)
-                {
+                        continue;
+                    };
+                    Some(row)
+                } else {
+                    let index = first + (y - pinned) as isize;
+                    self.rows.get(index as usize)
+                };
+                if let Some(row) = row {
                     draw_slice(frame, rect, &row.line, self.left);
-                    let highlight = self.highlight(row);
+                    let highlight = if y < pinned {
+                        self.header_highlight(pane as usize, row)
+                    } else {
+                        self.highlight(row)
+                    };
                     if !highlight.is_empty() {
                         let selected = Rect::new(
                             x + highlight.start,
@@ -72,12 +70,19 @@ impl Pager {
                         frame.buffer_mut().set_style(selected, self.selection_style);
                     }
                     if self.search.highlighted {
-                        if matched_line != Some(row.source) {
-                            matched_line = Some(row.source);
-                            matches = self.search.highlights(
-                                row.source,
-                                &self.document.lines[row.source].to_string(),
-                            );
+                        let source = if y < pinned && (pane != 0 || !self.original_header()) {
+                            usize::MAX
+                        } else {
+                            row.source
+                        };
+                        if matched_line != Some(source) {
+                            matched_line = Some(source);
+                            let line = if y < pinned {
+                                self.header.as_deref().unwrap()
+                            } else {
+                                &self.document.lines[source]
+                            };
+                            matches = self.search.highlights(source, &line.to_string());
                         }
                         self.draw_matches(frame, rect, row.offset + self.left, &matches);
                     }

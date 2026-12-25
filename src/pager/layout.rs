@@ -72,6 +72,34 @@ impl Pager {
         self.wrap_lines(start..self.document.lines.len());
     }
 
+    pub(super) fn set_header(
+        &mut self,
+        header: Option<std::sync::Arc<crate::document::DocumentLine>>,
+    ) {
+        if let (Some(old), Some(new)) = (&self.header, &header)
+            && std::sync::Arc::ptr_eq(old, new)
+        {
+            return;
+        }
+        if let (Some(old), Some(new), Some(selection)) =
+            (&self.header, &header, &mut self.selection)
+        {
+            selection.relocate_header(&old.source, &new.source);
+        }
+        self.header = header;
+        self.wrap_header();
+    }
+
+    fn wrap_header(&mut self) {
+        self.header_rows.clear();
+        if self.width > 0
+            && let Some(header) = &self.header
+        {
+            let limit = self.wrap_limit();
+            wrap(&mut self.header_rows, 0, header, limit);
+        }
+    }
+
     fn wrap_limit(&self) -> usize {
         if self.chop {
             usize::MAX
@@ -83,6 +111,13 @@ impl Pager {
     pub(super) fn wrap_lines(&mut self, lines: std::ops::Range<usize>) {
         let limit = self.wrap_limit();
         for index in lines {
+            // Keep the source record for selection, outside the scrolling rows.
+            if index == 0
+                && self.pinned() > 0
+                && self.document.lines[index].source.header() == Some(true)
+            {
+                continue;
+            }
             wrap(&mut self.rows, index, &self.document.lines[index], limit);
         }
     }
@@ -101,8 +136,26 @@ impl Pager {
             }
         };
         let fit = (available / (target + 1)).max(1);
-        let height = usize::from(self.height);
-        if fit == 1 || lines.len() > usize::from(fit - 1) * height {
+        if fit == 1 {
+            return 1;
+        }
+        let cells = usize::from((width.saturating_sub(fit - 1) / fit).max(1));
+        let mut height = usize::from(self.height);
+        let mut lines = lines.as_slice();
+        if let Some(header) = &self.header {
+            let rows = if self.chop {
+                1
+            } else {
+                line_width(header).max(1).div_ceil(cells)
+            };
+            if rows < height {
+                height = height.saturating_sub(rows + 1).max(1);
+                if lines[0].source.header() == Some(true) {
+                    lines = &lines[1..];
+                }
+            }
+        }
+        if lines.len() > usize::from(fit - 1) * height {
             return fit;
         }
         if self.chop {
@@ -110,7 +163,6 @@ impl Pager {
         }
 
         // A single wrapped line can fill every pane.
-        let cells = usize::from((width.saturating_sub(fit - 1) / fit).max(1));
         let mut rows = 0;
         for line in lines {
             rows += line_width(line).max(1).div_ceil(cells);
@@ -123,10 +175,11 @@ impl Pager {
 
     pub(super) fn layout(&mut self, area: Rect) {
         let past_end = self.top > self.end();
+        let was_pinned = self.pinned() > 0;
         self.height = area.height.saturating_sub(1).max(1);
         self.panes = self.pane_count(area.width);
         let width = area.width.saturating_sub(self.panes - 1) / self.panes;
-        if width != self.width {
+        if width != self.width || was_pinned != (self.pinned() > 0) {
             let top = self.top.max(0) as usize;
             let source = self.rows.get(top).map_or(0, |row| row.source);
             // A wide glyph can leave the last cell of a row empty. Anchor
@@ -138,6 +191,7 @@ impl Pager {
                 .map_or(0, |row| row.offset);
 
             self.width = width.max(1);
+            self.wrap_header();
             self.reflow(0);
 
             if self.top >= 0 {

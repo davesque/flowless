@@ -84,18 +84,17 @@ impl Settings {
             .ok()?
             .trim_start_matches('\u{feff}');
         let mut text = Lines::default();
-        let header_style = style(true, color, "");
         if first {
-            candidate.labels = None;
             candidate.header = None;
         } else if candidate.revision != layout.revision
-            && let Some(labels) = &candidate.labels
+            && let Some(header) = &candidate.header
+            && let SourceMap::Table(row) = &header.source
         {
-            candidate.header = Some(Arc::new(
-                cells(&table.columns, table.gap, labels)
-                    .map(|cell| cell.span(header_style))
-                    .collect(),
-            ));
+            let (map, content) = row.realign(&candidate, table.gap, color);
+            candidate.header = Some(Arc::new(DocumentLine {
+                content,
+                source: SourceMap::Table(Box::new(map)),
+            }));
         }
         for record in table.reader.from_reader(input).records() {
             let record = record.ok()?;
@@ -128,10 +127,6 @@ impl Settings {
                 line.push_span(cell.span(style));
             }
             let record = Arc::new(record);
-            if header {
-                candidate.labels = Some(record.clone());
-                candidate.header = Some(Arc::new(line.clone()));
-            }
             let rest = source.get(pos..)?;
             if !rest.is_empty() && !rest.starts_with(['\r', '\n']) {
                 return None;
@@ -145,10 +140,14 @@ impl Settings {
                 fields,
             };
             source = next;
-            text.lines.push(DocumentLine {
+            let line = DocumentLine {
                 content: line,
                 source: SourceMap::Table(Box::new(row)),
-            });
+            };
+            if header {
+                candidate.header = Some(Arc::new(line.clone()));
+            }
+            text.lines.push(line);
         }
         *layout = candidate;
         Some(text)

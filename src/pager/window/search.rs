@@ -41,7 +41,7 @@ impl Window {
                     self.table = layout;
                     pager.update(DocumentUpdate { from_line: 0, text });
                     if self.cache.pretty && self.cache.kind == Paging::Table {
-                        pager.header = self.table.header.clone();
+                        pager.set_header(self.table.header.clone());
                     }
                     return Ok(Some(hit));
                 }

@@ -622,6 +622,32 @@ fn table_maps_follow_page_boundaries_eviction_and_prepend() {
 }
 
 #[test]
+fn growing_wrapped_header_returns_to_the_document_when_it_no_longer_fits() {
+    let data = format!("A,B\n{}{},2\n", "x,1\n".repeat(2200), "w".repeat(50));
+    let mut file = tempfile().unwrap();
+    file.write_all(data.as_bytes()).unwrap();
+    let settings = Settings {
+        format: Format::Csv,
+        ..Default::default()
+    };
+    let mut window = Window::new(file, ColorMode::Never, Syntax::Off, settings).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    let area = Rect::new(0, 0, 10, 5);
+    window.sync(&mut pager, area).unwrap();
+    assert_eq!(pager.pinned(), 2);
+    assert_eq!(pager.rows[0].source, 1);
+
+    let edge = window.cache.pages().back().unwrap().end;
+    window.load(edge, false, &mut pager).unwrap();
+    assert_eq!(pager.pinned(), 0);
+    assert_eq!(pager.rows[0].source, 0);
+    assert_eq!(pager.visible().next().unwrap().source, 1);
+    pager.handle(KeyCode::Home.into());
+    assert_eq!(pager.visible().next().unwrap().source, 0);
+}
+
+#[test]
 fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
     use crossterm::event::{
         KeyModifiers,
@@ -649,7 +675,7 @@ fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
             MouseEvent {
                 kind,
                 column,
-                row: 1,
+                row: 2,
                 modifiers: KeyModifiers::NONE,
             },
             |_| unreachable!(),

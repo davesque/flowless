@@ -169,13 +169,14 @@ impl Window {
         let decoded = self.read_page(edge, back, limit, !pager.chop, &mut layout);
         self.table = layout;
         let (page, text) = decoded?;
+        if self.cache.pretty && self.cache.kind == Paging::Table {
+            // A wider field can make the wrapped header too tall to pin.
+            pager.set_header(self.table.header.clone());
+        }
         if revision != self.table.revision && !self.cache.pages().is_empty() {
             self.realign(pager);
         }
         self.cache.push(page, back);
-        if self.cache.pretty && self.cache.kind == Paging::Table {
-            pager.header = self.table.header.clone();
-        }
         pager.insert(text, back);
         Ok(())
     }

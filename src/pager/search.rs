@@ -240,7 +240,11 @@ impl Pager {
         let mut wrapped = false;
         let mut result = None;
         if len > 0 {
-            let first = self.visible().next();
+            let first = if self.original_header() {
+                self.header_rows.first()
+            } else {
+                self.visible().next()
+            };
             let last = self.visible().last();
             let current = self.search.current.filter(|hit| {
                 first.is_some_and(|r| r.source <= hit.line)

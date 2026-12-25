@@ -31,7 +31,8 @@ use crate::decoder::DocumentUpdate;
 
 pub struct Pager {
     document: crate::document::Lines,
-    header: Option<std::sync::Arc<ratatui::text::Line<'static>>>,
+    header: Option<std::sync::Arc<crate::document::DocumentLine>>,
+    header_rows: Vec<Row>,
     sizing: Sizing,
     panes: u16,
     height: u16,
@@ -68,6 +69,7 @@ impl Pager {
             document: document.into(),
 
             header: None,
+            header_rows: Vec::new(),
             panes: 1,
             height: 1,
             width: 0,
@@ -108,12 +110,13 @@ impl Pager {
             self.notice = None;
         }
         if start == 0 {
-            self.header = update
+            let header = update
                 .text
                 .lines
                 .first()
                 .filter(|line| line.source.header() == Some(true))
-                .map(|line| std::sync::Arc::new(line.content.clone()));
+                .map(|line| std::sync::Arc::new(line.clone()));
+            self.set_header(header);
         }
         self.document.lines.truncate(start);
         self.document.lines.extend(update.text.lines);
@@ -122,27 +125,27 @@ impl Pager {
         }
     }
 
-    // Reserve space only once the original header and all its wrapped
-    // continuations have scrolled away. Always leave a row for data.
-    fn pinned_at(&self, top: isize) -> u16 {
-        if self.header.is_none() || self.height < 2 || self.rows.is_empty() {
+    fn pinned(&self) -> u16 {
+        let rows = self.header_rows.len();
+        if rows == 0 || rows >= usize::from(self.height) {
             return 0;
         }
-        let source = self.rows[(top.max(0) as usize).min(self.rows.len() - 1)].source;
-        // A wrapping change can leave old rows in place until the next layout.
-        match self
-            .document
-            .lines
-            .get(source)
-            .and_then(|line| line.source.header())
-        {
-            Some(false) => (self.height - 1).min(2),
-            _ => 0,
-        }
+        // Omit the separator first, then let an oversized header scroll.
+        (rows as u16 + 1).min(self.height - 1)
+    }
+
+    fn original_header(&self) -> bool {
+        self.top == 0
+            && self.pinned() > 0
+            && self
+                .document
+                .lines
+                .first()
+                .is_some_and(|line| line.source.header() == Some(true))
     }
 
     fn body_height(&self) -> u16 {
-        self.height - self.pinned_at(self.top)
+        self.height - self.pinned()
     }
 
     fn capacity(&self) -> isize {
@@ -167,10 +170,7 @@ impl Pager {
 
     // G and follow mode always use the last full screen.
     fn end(&self) -> isize {
-        let panes = self.panes as isize;
-        let unpinned = self.rows.len() as isize - panes * self.height as isize;
-        let reserved = self.pinned_at(unpinned) as isize * panes;
-        (unpinned + reserved).max(0)
+        (self.rows.len() as isize - self.capacity()).max(0)
     }
 
     // Always keep at least one display row on screen.
@@ -230,14 +230,11 @@ impl Pager {
 
     fn pan_to_end(&mut self) {
         let width = usize::from(self.width);
-        let header = self
-            .header
-            .as_deref()
-            .filter(|_| self.pinned_at(self.top) > 0);
+        let header = self.header.as_deref().filter(|_| self.pinned() > 0);
         let widest = self
             .visible()
             .map(|row| row.line.width())
-            .chain(header.map(layout::line_width))
+            .chain(header.map(|line| layout::line_width(line)))
             .max()
             .unwrap_or_default();
         self.pan_to(widest.saturating_sub(width));

@@ -23,10 +23,20 @@ use super::{
 
 // Positions are in source lines and terminal cells, independent of wrapping.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct HeaderCell {
+    pane: usize,
+    start: usize,
+    end: usize,
+}
+
+// A header is ordered at the boundary before its pane's first data cell.
+// Its own columns never participate in the data range.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Point {
     line: usize,
     start: usize,
     end: usize,
+    header: Option<HeaderCell>,
 }
 
 #[derive(Clone, Copy)]
@@ -36,7 +46,48 @@ pub(super) struct Selection {
     dragging: bool,
 }
 
+impl Point {
+    fn position(self) -> (usize, usize) {
+        (self.line, self.start)
+    }
+}
+
 impl Selection {
+    fn header_cells(self) -> Option<(usize, Range<usize>)> {
+        let first = self.anchor.min(self.head).header?;
+        let end = self
+            .anchor
+            .max(self.head)
+            .header
+            .filter(|last| last.pane == first.pane)
+            .map_or(usize::MAX, |last| last.end);
+        (self.anchor != self.head).then_some((first.pane, first.start..end))
+    }
+
+    fn data_lines(self) -> Range<usize> {
+        let first = self.anchor.min(self.head);
+        let last = self.anchor.max(self.head);
+        if first.header.is_some() && first.header.map(|h| h.pane) == last.header.map(|h| h.pane) {
+            return 0..0;
+        }
+        let include_last = last.header.is_none() || last.end > 0;
+        first.line..last.line + usize::from(include_last)
+    }
+
+    pub(super) fn relocate_header(
+        &mut self,
+        old: &crate::document::SourceMap,
+        new: &crate::document::SourceMap,
+    ) {
+        for point in [&mut self.anchor, &mut self.head] {
+            if let Some(cell) = &mut point.header {
+                let width = cell.end - cell.start;
+                cell.start = old.relocate(new, cell.start);
+                cell.end = cell.start + width;
+            }
+        }
+    }
+
     pub(super) fn relocate(
         &mut self,
         index: usize,
@@ -44,7 +95,7 @@ impl Selection {
         new: &crate::document::SourceMap,
     ) {
         for point in [&mut self.anchor, &mut self.head] {
-            if point.line == index {
+            if point.line == index && !(point.header.is_some() && point.start == 0) {
                 let width = point.end - point.start;
                 point.start = old.relocate(new, point.start);
                 point.end = point.start + width;
@@ -73,8 +124,7 @@ impl Selection {
     }
 
     pub(super) fn highlights(self, line: usize) -> bool {
-        self.anchor != self.head
-            && (self.anchor.min(self.head).line..=self.last_line()).contains(&line)
+        self.anchor != self.head && self.data_lines().contains(&line)
     }
 
     fn cells(self, line: usize) -> Range<usize> {
@@ -91,9 +141,19 @@ impl Selection {
 
     fn text(self, pager: &Pager) -> String {
         let mut text = String::new();
-        let first = self.anchor.min(self.head).line;
-        for line in first..=self.last_line() {
-            if line > first {
+        let data = self.data_lines();
+        if let Some((_, cells)) = self.header_cells()
+            && let Some(header) = &pager.header
+            && let Some(raw) = header.source.selected(cells)
+            && !raw.is_empty()
+        {
+            text.push_str(raw);
+            if !data.is_empty() {
+                text.push_str(header.source.ending());
+            }
+        }
+        for line in data.clone() {
+            if line > data.start {
                 text.push_str(pager.document.lines[line - 1].source.ending());
             }
             let cells = self.cells(line);
@@ -133,11 +193,37 @@ impl Pager {
         let Some(selection) = self.selection.filter(|s| s.highlights(row.source)) else {
             return 0..0;
         };
-        let cells = selection.cells(row.source);
-        if cells.start == 0
-            && (cells.end == usize::MAX
-                || cells.end >= layout::line_width(&self.document.lines[row.source]))
+        self.highlight_cells(
+            row,
+            selection.cells(row.source),
+            &self.document.lines[row.source],
+        )
+    }
+
+    pub(super) fn header_highlight(&self, pane: usize, row: &layout::Row) -> Range<u16> {
+        let Some(selection) = self.selection else {
+            return 0..0;
+        };
+        let Some((selected, cells)) = selection.header_cells() else {
+            return 0..0;
+        };
+        if pane != selected
+            || (!selection.data_lines().is_empty()
+                && self.header_boundary(pane)
+                    != Some(selection.anchor.min(selection.head).position()))
         {
+            return 0..0;
+        }
+        self.highlight_cells(row, cells, self.header.as_ref().unwrap())
+    }
+
+    fn highlight_cells(
+        &self,
+        row: &layout::Row,
+        cells: Range<usize>,
+        line: &crate::document::DocumentLine,
+    ) -> Range<u16> {
+        if cells.start == 0 && (cells.end == usize::MAX || cells.end >= layout::line_width(line)) {
             return 0..self.width;
         }
 
@@ -151,6 +237,17 @@ impl Pager {
         clip(cells.start)..clip(cells.end)
     }
 
+    fn header_boundary(&self, pane: usize) -> Option<(usize, usize)> {
+        let first = (self.top + pane as isize * self.body_height() as isize).max(0) as usize;
+        if let Some(row) = self.rows.get(first) {
+            Some((row.source, row.offset))
+        } else {
+            self.rows
+                .last()
+                .map(|row| (row.source, row.offset + row.line.width()))
+        }
+    }
+
     fn hit(&self, event: MouseEvent) -> Option<(&layout::Row, u16)> {
         let stride = self.width as usize + 1;
         let pane = event.column as usize / stride;
@@ -158,8 +255,22 @@ impl Pager {
         if pane >= self.panes as usize || x >= self.width as usize || event.row >= self.height {
             return None;
         }
-        let y = event.row.checked_sub(self.pinned_at(self.top))?;
-        let index = self.top + pane as isize * self.body_height() as isize + y as isize;
+        let height = self.body_height() as isize;
+        let first = self.top + pane as isize * height;
+        let Some(y) = event.row.checked_sub(self.pinned()) else {
+            if let Some(row) = self.header_rows.get(event.row as usize) {
+                return Some((row, x as u16));
+            }
+            // The separator can extend a drag but cannot start one.
+            if matches!(
+                event.kind,
+                MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+            ) {
+                return Some((self.header_rows.last()?, 0));
+            }
+            return None;
+        };
+        let index = first + y as isize;
         let row = self.rows.get(usize::try_from(index).ok()?)?;
         Some((row, x as u16))
     }
@@ -167,24 +278,42 @@ impl Pager {
     fn point(&self, event: MouseEvent) -> Option<Point> {
         let (row, x) = self.hit(event)?;
         let x = usize::from(x);
-        let line = row.source;
+        let header = event.row < self.pinned();
+        let line = if header {
+            self.header.as_ref()?
+        } else {
+            &self.document.lines[row.source]
+        };
+        let cell = row.offset + self.left + x;
         let width = row.line.width();
-        if self.left + x >= width {
-            let end = row.offset + width;
+        let cells =
+            if self.left + x >= width || (header && event.row as usize == self.header_rows.len()) {
+                let end = row.offset + width;
+                end..end
+            } else {
+                layout::glyphs(line)
+                    .find(|g| g.cells.contains(&cell))?
+                    .cells
+            };
+        if header {
+            let pane = event.column as usize / (self.width as usize + 1);
+            let (line, boundary) = self.header_boundary(pane)?;
             return Some(Point {
                 line,
-                start: end,
-                end,
+                start: boundary,
+                end: boundary,
+                header: Some(HeaderCell {
+                    pane,
+                    start: cells.start,
+                    end: cells.end,
+                }),
             });
         }
-
-        // Treat both halves of a wide glyph and all cells of a tab as one unit.
-        let cell = row.offset + self.left + x;
-        let glyph = layout::glyphs(&self.document.lines[line]).find(|g| g.cells.contains(&cell))?;
         Some(Point {
-            line,
-            start: glyph.cells.start,
-            end: glyph.cells.end,
+            line: row.source,
+            start: cells.start,
+            end: cells.end,
+            header: None,
         })
     }
 
@@ -241,8 +370,15 @@ impl Pager {
                 self.menu = self
                     .copyable_selection()
                     .filter(|_| {
-                        self.hit(event)
-                            .is_some_and(|(row, x)| self.highlight(row).contains(&x))
+                        self.hit(event).is_some_and(|(row, x)| {
+                            let range = if event.row < self.pinned() {
+                                let pane = event.column as usize / (self.width as usize + 1);
+                                self.header_highlight(pane, row)
+                            } else {
+                                self.highlight(row)
+                            };
+                            range.contains(&x)
+                        })
                     })
                     .map(|_| Rect::new(event.column, event.row, 10, 1));
             }

@@ -3,11 +3,7 @@ use super::{
     Settings,
     layout::escaped,
 };
-use csv::{
-    ReaderBuilder,
-    StringRecord,
-};
-use ratatui::text::Line;
+use csv::ReaderBuilder;
 use std::{
     io::{
         self,
@@ -43,9 +39,8 @@ pub struct TableLayout {
     pub(super) starts: Arc<[usize]>,
     limit: Option<u64>,
     pub revision: usize,
-    // Retain just the labels so a later page can widen the pinned header.
-    pub(super) labels: Option<Arc<StringRecord>>,
-    pub header: Option<Arc<Line<'static>>>,
+    // Preserve quoting and delimiters even after the first page is evicted.
+    pub header: Option<Arc<crate::document::DocumentLine>>,
 }
 
 impl TableLayout {

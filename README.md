@@ -192,10 +192,16 @@ rows follow. Numeric columns align to the right, including decimals,
 negative values, and scientific notation. Empty cells do not affect
 alignment. Mixed columns and zero-padded IDs stay left-aligned.
 
-When the header scrolls out of view, a copy stays at the top of each
-pane above a thin gray line. The pinned labels move with the
-table as you pan left or right. Neither the copy nor the separator is
-selectable. Press `g` to return to the original header and select its text.
+Each pane shows the header above a thin gray line from the start. Press
+`j` or `k` to scroll the data one row at a time. The labels move with the
+table when you pan left or right. On short screens the separator disappears
+first. If the header leaves no room for data, it scrolls with the table.
+
+Select all or part of the header in any pane, even when scrolled past
+the start of the table. If the selection starts in a header and continues
+into data, the selected header text appears once at the top of the copy.
+Dragging in reverse gives the same result. Separators and headers after
+the first selected data row are skipped.
 
 For single JSON documents up to 256 KiB, incomplete or invalid input and
 nesting beyond 128 levels stay in their original form. The `--jsonl`
