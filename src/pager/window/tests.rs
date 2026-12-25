@@ -634,6 +634,9 @@ fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
     pager.pretty = true;
     page(&mut window, &mut pager);
     assert_eq!(pager.document.lines[1].to_string(), "x  1  keep");
+    pager.start_search("keep".into(), false);
+    pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+    pager.top = 0;
     for (kind, column) in [(Down(Left), 6), (Up(Left), 9)] {
         pager.mouse(
             MouseEvent {
@@ -650,6 +653,7 @@ fn table_growth_keeps_selection_and_corrects_mixed_column_types() {
     window.load(edge, false, &mut pager).unwrap();
     assert_eq!(pager.top, 2);
     assert_eq!(pager.document.lines[1].to_string(), "x       1     keep");
+    assert_eq!(pager.search.current.unwrap().byte, 14);
     let mut copied = String::new();
     pager.key(KeyCode::Char('c').into(), |s| {
         copied = s.to_string();
@@ -854,4 +858,64 @@ fn pan_stays_on_the_same_field_when_a_later_page_widens_the_first_column() {
     assert_eq!(pager.left, 8);
     pager.handle(KeyCode::Left.into());
     assert_eq!(pager.left, 0);
+}
+
+#[test]
+fn search_reaches_uncached_pages_wraps_and_preserves_the_view_on_failure() {
+    let data = format!(
+        "target A\n{}target B\n{}target C\n",
+        "other\n".repeat(20000),
+        "plain\n".repeat(20000)
+    );
+    let mut window = fixture(data.as_bytes(), false);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    page(&mut window, &mut pager);
+    pager.start_search("target".into(), false);
+    for (reverse, expected) in [
+        (false, "target A"),
+        (false, "target B"),
+        (false, "target C"),
+        (false, "target A"),
+        (true, "target C"),
+        (true, "target B"),
+    ] {
+        pager.repeat_search(reverse);
+        pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+        page(&mut window, &mut pager);
+        let hit = pager.search.current.unwrap();
+        assert_eq!(pager.document.lines[hit.line].to_string(), expected);
+        assert!(pager.visible().any(|r| r.source == hit.line));
+        assert!(window.cache.pages().len() <= 4);
+    }
+    let original = window.current(&pager).unwrap().start;
+    for cancel in [false, true] {
+        pager.start_search("missing".into(), true);
+        pager.run_search(Some(&mut window), || Ok(cancel)).unwrap();
+        assert_eq!(window.current(&pager).unwrap().start, original);
+        assert_eq!(
+            pager.notice.as_deref(),
+            Some(if cancel {
+                "Search canceled"
+            } else {
+                "Pattern not found"
+            })
+        );
+    }
+}
+
+#[test]
+fn search_reveals_offscreen_csv_fields() {
+    let mut window = growing_table(Format::Csv);
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    pager.set_chop(true);
+    let area = Rect::new(0, 0, 10, 6);
+    window.sync(&mut pager, area).unwrap();
+    pager.start_search("column".into(), false);
+    pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+    window.sync(&mut pager, area).unwrap();
+    let hit = pager.search.current.unwrap();
+    let line = pager.document.lines[hit.line].to_string();
+    assert!(line[hit.byte..].starts_with("column"));
+    assert!(pager.left <= hit.byte && hit.byte < pager.left + 10);
 }

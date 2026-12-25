@@ -645,3 +645,47 @@ fn wide_tables_keep_columns_aligned_across_both_halves_of_the_screen() {
     assert_eq!(term.parser.screen().cell(0, 15).unwrap().contents(), "M");
     term.quit();
 }
+
+#[test]
+fn search_prompt_distinguishes_ctrl_h_backspace_and_backward_search() {
+    let mut file = NamedTempFile::new().unwrap();
+    for i in 1..=100 {
+        writeln!(file, "line-{i:03}").unwrap();
+    }
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect("1–8 / 100");
+    term.pty.write_all(b"/discard").unwrap();
+    term.expect("/discard");
+    term.key(8);
+    term.key(b'x');
+    term.expect("/discardx");
+    term.key(3);
+    term.expect("1–8 / 100");
+    term.pty.write_all(b"/line-04x\x7f2\r").unwrap();
+    term.expect("42–49 / 100");
+    term.key(8);
+    term.pty.write_all(b"?line-0[23]0\r").unwrap();
+    term.expect("30–37 / 100");
+    term.key(b'n');
+    term.expect("20–27 / 100");
+    term.key(b'N');
+    term.expect("30–37 / 100");
+    term.pty.write_all(b":h\r").unwrap();
+    term.expect("close help");
+    term.key(b'q');
+    term.expect("30–37 / 100");
+    term.quit();
+}
+
+#[test]
+fn ctrl_c_interrupts_an_uncached_search_and_keeps_the_pager_open() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(b"first row\n").unwrap();
+    file.write_all(&b"another line\n".repeat(100000)).unwrap();
+    let mut term = Terminal::start(flowless().arg(file.path()));
+    term.expect("first row");
+    term.pty.write_all(b"/absent\r\x03").unwrap();
+    term.expect("Search canceled");
+    assert!(term.parser.screen().contents().starts_with("first row"));
+    term.quit();
+}

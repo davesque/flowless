@@ -82,6 +82,7 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
     pager.scroll_past_end = options.scroll_past_end;
     let mode = options.color_mode();
     if mode == ColorMode::Never {
+        pager.monochrome = true;
         pager.selection_style = Style::default().add_modifier(Modifier::UNDERLINED);
     }
     let mut document = Document::open(input, mode, options.syntax(), options.settings())?;
@@ -99,6 +100,11 @@ fn run(terminal: &mut ratatui::DefaultTerminal, options: &Options, input: Input)
                         .set_style(area, Style::default().fg(Color::Reset).bg(Color::Reset));
                 }
             })?;
+        }
+        if pager.searching() {
+            document.search(&mut pager, || events.interrupt_search())?;
+            redraw = true;
+            continue;
         }
         redraw = match events.dispatch(&document, &mut pager)? {
             Action::Redraw => true,

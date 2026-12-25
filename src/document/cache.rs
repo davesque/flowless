@@ -109,11 +109,11 @@ impl PageCache {
     // Prefer a record boundary. Oversized lines are divided at UTF-8
     // boundaries so a single multi-gigabyte line cannot exhaust memory.
     pub fn read(&mut self, edge: Edge, back: bool) -> io::Result<(Edge, Vec<u8>)> {
-        let available = if back {
-            edge.offset
-        } else {
-            self.len - edge.offset
-        };
+        self.read_to(edge, back, if back { 0 } else { self.len })
+    }
+
+    pub fn read_to(&mut self, edge: Edge, back: bool, limit: u64) -> io::Result<(Edge, Vec<u8>)> {
+        let available = edge.offset.abs_diff(limit);
         let json = self.kind == Paging::Json;
         let mut size = BLOCK;
         loop {

@@ -136,10 +136,11 @@ impl Pager {
             && let Some(starts) = self.column_starts()
         {
             let column = self.pan_column.min(starts.len() - 1);
-            self.left = starts[column];
+            self.left = starts[column] + self.pan_inset;
             self.pan_column = column;
         } else if self.left > 0 {
             self.pan_column = 0;
+            self.pan_inset = 0;
             let widest = self
                 .visible()
                 .map(|row| row.line.width())

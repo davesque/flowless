@@ -186,7 +186,8 @@ impl Pager {
         if menu_open && key.code == KeyCode::Esc {
             return true;
         }
-        if self.help.is_none()
+        if self.prompt.is_none()
+            && self.help.is_none()
             && key.modifiers.is_empty()
             && (key.code == KeyCode::Char('c') || (menu_open && key.code == KeyCode::Enter))
         {

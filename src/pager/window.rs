@@ -95,21 +95,15 @@ impl Window {
         &mut self,
         data: &[u8],
         start: Edge,
-        pager: &mut Pager,
+        layout: &mut pretty::TableLayout,
     ) -> io::Result<Option<DocumentUpdate>> {
         let decoder = Decoder::new(self.mode).with_syntax(self.syntax);
         // Following or enabling pretty mode at EOF can skip the header page.
-        if self.table.revision == 0 && start.offset != 0 {
+        if layout.revision == 0 && start.offset != 0 {
             let (_, head) = self.cache.read(Edge::default(), false)?;
-            decoder.formatted_view(&head, self.settings, true, &mut self.table)?;
+            decoder.formatted_view(&head, self.settings, true, layout)?;
         }
-        let revision = self.table.revision;
-        let view =
-            decoder.formatted_view(data, self.settings, start.offset == 0, &mut self.table)?;
-        if revision != self.table.revision && !self.cache.pages().is_empty() {
-            self.realign(pager);
-        }
-        Ok(view)
+        decoder.formatted_view(data, self.settings, start.offset == 0, layout)
     }
 
     // Cached records already contain the decoded fields and raw byte ranges.
@@ -141,6 +135,11 @@ impl Window {
                 if let Some(selection) = &mut pager.selection {
                     selection.relocate(index, &current.source, &source);
                 }
+                if pager.search.current.is_some_and(|hit| hit.line == index) {
+                    pager
+                        .search
+                        .realign(index, &current.to_string(), &line.to_string());
+                }
                 *current = DocumentLine {
                     content: line,
                     source,
@@ -166,9 +165,33 @@ impl Window {
 
     fn load(&mut self, edge: Edge, back: bool, pager: &mut Pager) -> io::Result<()> {
         let (other, data) = self.cache.read(edge, back)?;
+        let revision = self.table.revision;
+        let mut layout = std::mem::take(&mut self.table);
+        let decoded = self.decode_page(edge, back, other, data, &mut layout);
+        self.table = layout;
+        let (page, text) = decoded?;
+        if revision != self.table.revision && !self.cache.pages().is_empty() {
+            self.realign(pager);
+        }
+        self.cache.push(page, back);
+        if self.cache.pretty && self.cache.kind == Paging::Table {
+            pager.header = self.table.header.clone();
+        }
+        pager.insert(text, back);
+        Ok(())
+    }
+
+    fn decode_page(
+        &mut self,
+        edge: Edge,
+        back: bool,
+        other: Edge,
+        data: Vec<u8>,
+        layout: &mut pretty::TableLayout,
+    ) -> io::Result<(Page, Lines)> {
         let (start, end) = if back { (other, edge) } else { (edge, other) };
         let table = if self.cache.pretty && self.cache.kind == Paging::Table {
-            self.table_page(&data, start, pager)?
+            self.table_page(&data, start, layout)?
         } else {
             None
         };
@@ -223,12 +246,55 @@ impl Window {
             formatted: is_table || formatted.is_some(),
             patch,
         };
-        self.cache.push(page, back);
-        if self.cache.pretty && self.cache.kind == Paging::Table {
-            pager.header = self.table.header.clone();
+        Ok((page, text))
+    }
+
+    // Scan outside the cache in two disjoint intervals. Keep the live viewport
+    // and its table widths intact until a page actually contains a match.
+    pub(super) fn search_pages(
+        &mut self,
+        pager: &mut Pager,
+        scan: &mut super::search::Scan<'_>,
+        wrapped: &mut bool,
+    ) -> io::Result<Option<super::search::Hit>> {
+        let Some(first) = self.cache.pages().front().map(|p| p.start) else {
+            return Ok(None);
+        };
+        let last = self.cache.pages().back().unwrap().end;
+        let back = scan.backward;
+        let bof = Edge::default();
+        let eof = Edge {
+            offset: self.cache.len,
+            ..Default::default()
+        };
+        let intervals = if back {
+            [(first, bof), (eof, last)]
+        } else {
+            [(last, eof), (bof, first)]
+        };
+        let mut layout = self.table.clone();
+        for (i, (mut edge, limit)) in intervals.into_iter().enumerate() {
+            *wrapped = i == 1;
+            while edge.offset != limit.offset {
+                if scan.stop()? {
+                    return Ok(None);
+                }
+                let (other, data) = self.cache.read_to(edge, back, limit.offset)?;
+                let (page, text) = self.decode_page(edge, back, other, data, &mut layout)?;
+                if let Some(hit) = scan.find(&text, 0..page.lines, 0..usize::MAX)? {
+                    self.cache.clear();
+                    self.cache.push(page, false);
+                    self.table = layout;
+                    pager.update(DocumentUpdate { from_line: 0, text });
+                    if self.cache.pretty && self.cache.kind == Paging::Table {
+                        pager.header = self.table.header.clone();
+                    }
+                    return Ok(Some(hit));
+                }
+                edge = other;
+            }
         }
-        pager.insert(text, back);
-        Ok(())
+        Ok(None)
     }
 
     fn trim(&mut self, pager: &mut Pager) {
@@ -292,6 +358,7 @@ impl Window {
             pager.top = 0;
             pager.left = 0;
             pager.pan_column = 0;
+            pager.pan_inset = 0;
             pager.formatted = false;
             if self.cache.len == 0 {
                 pager.location = None;
@@ -376,6 +443,10 @@ impl Pager {
             self.rows.truncate(rows);
             self.shift_selection(0);
         }
+        self.search.shift(
+            if front { -(lines as isize) } else { 0 },
+            self.document.lines.len(),
+        );
     }
 
     fn insert(&mut self, text: Lines, front: bool) {
@@ -383,6 +454,7 @@ impl Pager {
         if front {
             self.document.lines.splice(..0, text.lines);
             self.shift_selection(count as isize);
+            self.search.shift(count as isize, self.document.lines.len());
             if self.width != 0 {
                 let mut retained = std::mem::take(&mut self.rows);
                 self.wrap_lines(0..count);

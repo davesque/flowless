@@ -35,7 +35,9 @@ impl Pager {
                 frame.render_widget(line, Rect::new(area.x, area.y + y as u16, area.width, 1));
             }
             frame.render_widget(
-                " ? / q / Esc  close help    j/k  scroll ".black().on_cyan(),
+                " F1 / q / Esc  close help    j/k  scroll "
+                    .black()
+                    .on_cyan(),
                 Rect::new(area.x, area.bottom() - 1, area.width, 1),
             );
             return;
@@ -43,6 +45,8 @@ impl Pager {
 
         let pinned = self.pinned_at(self.top);
         let overscrolled = self.top < 0 || self.top > self.end();
+        let mut matches = Vec::new();
+        let mut matched_line = None;
         for col in 0..self.columns {
             let x = area.x + col * self.width.saturating_add(1);
             let first = self.top + col as isize * self.body_height() as isize;
@@ -53,7 +57,12 @@ impl Pager {
                 let rect = Rect::new(x, area.y + y, self.width, 1);
                 if y < pinned {
                     if y == 0 {
-                        draw_slice(frame, rect, self.header.as_deref().unwrap(), self.left);
+                        let header = self.header.as_deref().unwrap();
+                        draw_slice(frame, rect, header, self.left);
+                        if self.search.highlighted {
+                            let marks = self.search.highlights(usize::MAX, &header.to_string());
+                            self.draw_matches(frame, rect, self.left, &marks);
+                        }
                     } else {
                         frame.render_widget("─".repeat(self.width as usize).dark_gray(), rect);
                     }
@@ -74,12 +83,26 @@ impl Pager {
                         );
                         frame.buffer_mut().set_style(selected, self.selection_style);
                     }
+                    if self.search.highlighted {
+                        if matched_line != Some(row.source) {
+                            matched_line = Some(row.source);
+                            matches = self.search.highlights(
+                                row.source,
+                                &self.document.lines[row.source].to_string(),
+                            );
+                        }
+                        self.draw_matches(frame, rect, row.offset + self.left, &matches);
+                    }
                 } else if overscrolled {
                     frame.render_widget("~".dark_gray(), rect);
                 }
             }
         }
 
+        if let Some(prompt) = &self.prompt {
+            prompt.draw(frame, Rect::new(area.x, area.bottom() - 1, area.width, 1));
+            return;
+        }
         let visible = self.visible_range();
         let status = Line::from(vec![
             if let Some(message) = &self.notice {
@@ -115,7 +138,7 @@ impl Pager {
             } else {
                 Span::default()
             },
-            "? help   q quit   F follow   j/k row   e/y 5 rows   h/l column   ←/→ pan".gray(),
+            ":h help   / ? search   q quit   F follow   j/k row   e/y 5 rows   h/l column   ←/→ pan".gray(),
         ])
         .bg(Color::Indexed(236));
         frame.render_widget(status, Rect::new(area.x, area.bottom() - 1, area.width, 1));
@@ -145,6 +168,48 @@ impl Pager {
                 "Copy"
             };
             frame.render_widget(label.white().on_dark_gray().bold(), *action);
+        }
+    }
+
+    fn draw_matches(
+        &self,
+        frame: &mut Frame,
+        rect: Rect,
+        start: usize,
+        matches: &[(std::ops::Range<usize>, bool)],
+    ) {
+        let end = start + usize::from(rect.width);
+        for (cells, current) in &matches[matches.partition_point(|(cells, _)| cells.end <= start)..]
+        {
+            if cells.start >= end {
+                break;
+            }
+            let x = cells.start.max(start);
+            // Tomorrow Night Search and IncSearch, independent of the syntax colors.
+            let style = match (self.monochrome, *current) {
+                (true, true) => Style::default().reversed().bold().underlined(),
+                (true, false) => Style::default().underlined(),
+                (false, current) => {
+                    let text = Style::default()
+                        .fg(Color::Rgb(0x28, 0x2a, 0x2e))
+                        .not_reversed()
+                        .not_dim();
+                    if current {
+                        text.bg(Color::Rgb(0xde, 0x93, 0x5f)).bold()
+                    } else {
+                        text.bg(Color::Rgb(0xf0, 0xc6, 0x74))
+                    }
+                }
+            };
+            frame.buffer_mut().set_style(
+                Rect::new(
+                    rect.x + (x - start) as u16,
+                    rect.y,
+                    (cells.end.min(end) - x) as u16,
+                    1,
+                ),
+                style,
+            );
         }
     }
 }
@@ -179,6 +244,16 @@ const HELP: &[(&str, &str)] = &[
     ("e / y", "Five rows forward / back"),
     ("J / K", "One row forward / back, even past file edges"),
     ("E / Y", "Five rows forward / back, even past file edges"),
+    ("/ and ?", "Search forward / backward with a regex"),
+    ("n / N", "Repeat search / reverse direction"),
+    ("Esc / Ctrl+H", "Clear highlights while browsing"),
+    ("Esc / Ctrl+C", "Cancel prompt or interrupt search"),
+    ("Enter", "Search (empty repeats the last pattern)"),
+    ("Up / Down", "Browse search history in the prompt"),
+    ("Left / Right", "Move the prompt cursor"),
+    ("Ctrl+A / E", "Prompt start / end (also Home / End)"),
+    ("Ctrl+U / W", "Erase to start / erase previous word"),
+    (":h / :help", "Open help with Enter (also F1)"),
     ("P", "Toggle pretty-printing"),
     ("Left drag", "Highlight lines and select text"),
     ("Right-click", "Show Copy on highlighted text"),

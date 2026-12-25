@@ -1,5 +1,7 @@
 mod layout;
+mod prompt;
 mod render;
+mod search;
 mod selection;
 pub mod window;
 use selection::Selection;
@@ -43,10 +45,14 @@ pub struct Pager {
     chop: bool,
     left: usize,
     pan_column: usize,
+    pan_inset: usize,
     help: Option<usize>,
+    prompt: Option<prompt::Prompt>,
+    search: search::Search,
     rows: Vec<Row>,
     selection: Option<Selection>,
     pub selection_style: Style,
+    pub monochrome: bool,
     menu: Option<Rect>,
     notice: Option<String>,
     jump: Option<bool>,
@@ -74,10 +80,14 @@ impl Pager {
             chop: false,
             left: 0,
             pan_column: 0,
+            pan_inset: 0,
             help: None,
+            prompt: None,
+            search: Default::default(),
             rows: Vec::new(),
             selection: None,
             // Base16 Tomorrow Night, Visual (base01).
+            monochrome: false,
             selection_style: Style::default().bg(Color::Rgb(0x28, 0x2a, 0x2e)),
             menu: None,
             notice: None,
@@ -89,6 +99,9 @@ impl Pager {
 
     pub fn update(&mut self, update: DocumentUpdate) {
         let start = update.from_line;
+        if self.search.current.is_some_and(|h| h.line >= start) {
+            self.search.current = None;
+        }
         if self.selection.is_some_and(|s| s.last_line() >= start) {
             self.selection = None;
             self.menu = None;
@@ -182,6 +195,7 @@ impl Pager {
             self.chop = chop;
             self.left = 0;
             self.pan_column = 0;
+            self.pan_inset = 0;
             // Rebuild on the next draw, keeping the first visible source line.
             self.width = 0;
         }
@@ -213,6 +227,7 @@ impl Pager {
             };
             self.left = starts[column];
             self.pan_column = column;
+            self.pan_inset = 0;
             return;
         }
 
@@ -224,8 +239,17 @@ impl Pager {
         };
     }
 
+    pub fn clears_highlights(key: KeyEvent) -> bool {
+        key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('h') | KeyCode::Backspace)
+    }
+
     fn handle(&mut self, key: KeyEvent) -> bool {
         self.notice = None;
+        if self.prompt.is_some() {
+            self.prompt_key(key);
+            return true;
+        }
         let screen = self.capacity();
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let half = (screen / 2).max(1);
@@ -242,7 +266,7 @@ impl Pager {
                 KeyCode::Char('c') if ctrl => return false,
                 KeyCode::Char('j') | KeyCode::Down => self.help = Some(scroll + 1),
                 KeyCode::Char('k') | KeyCode::Up => self.help = Some(scroll.saturating_sub(1)),
-                KeyCode::Char('?' | 'q' | 'Q') | KeyCode::Esc => self.help = None,
+                KeyCode::F(1) | KeyCode::Char('q' | 'Q') | KeyCode::Esc => self.help = None,
                 _ => {}
             }
             return true;
@@ -254,7 +278,13 @@ impl Pager {
                 self.top = self.end();
                 return true;
             }
-            KeyCode::Char('?') => self.help = Some(0),
+            KeyCode::F(1) => self.help = Some(0),
+            KeyCode::Char(prefix @ ('/' | '?' | ':')) => {
+                self.prompt = Some(prompt::Prompt::new(prefix, self.search.history.len()))
+            }
+            KeyCode::Char('n' | 'N') => self.repeat_search(key.code == KeyCode::Char('N')),
+            KeyCode::Esc if self.search.highlighted => self.search.highlighted = false,
+            _ if Self::clears_highlights(key) => self.search.highlighted = false,
             KeyCode::Char('P') => self.pretty = !self.pretty,
             KeyCode::Char('S') => self.set_chop(!self.chop),
             KeyCode::Right => self.pan(true),

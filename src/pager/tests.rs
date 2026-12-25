@@ -184,7 +184,7 @@ fn help_scrolls_independently_and_returns_to_the_same_row() {
     let mut screen = Terminal::new(TestBackend::new(60, 6)).unwrap();
     screen.draw(|f| pager.draw(f)).unwrap();
     press(&mut pager, 'e');
-    press(&mut pager, '?');
+    pager.handle(KeyCode::F(1).into());
     let frame = screen.draw(|f| pager.draw(f)).unwrap();
     assert_eq!(frame.buffer[(1, 0)].symbol(), "j");
     press(&mut pager, 'j');
@@ -471,7 +471,7 @@ fn ctrl_c_quits_outside_follow_mode_even_in_help() {
     let interrupt = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(press(&mut pager, 'x'));
     assert!(!pager.handle(interrupt));
-    press(&mut pager, '?');
+    pager.handle(KeyCode::F(1).into());
     assert!(!pager.handle(interrupt));
 }
 
@@ -883,7 +883,7 @@ mod mouse {
             assert_eq!(pager.top, top);
             assert!(!pager.following);
         }
-        press(&mut pager, '?');
+        pager.handle(KeyCode::F(1).into());
         send(&mut pager, ScrollDown, (0, 0));
         send(&mut pager, Down(Left), (0, 0));
         assert_eq!(pager.help, Some(1));
@@ -1035,4 +1035,160 @@ fn table_arrows_snap_to_field_edges_and_stop_at_both_ends() {
             assert_eq!(pager.left, expected);
         }
     }
+}
+
+mod searching {
+    use super::*;
+    use KeyCode::*;
+    use ratatui::style::Modifier;
+
+    fn key(p: &mut Pager, k: impl Into<KeyEvent>) {
+        assert!(p.key(k.into(), |_| panic!("copied from prompt")));
+    }
+    fn type_text(p: &mut Pager, text: &str) {
+        for c in text.chars() {
+            key(p, Char(c));
+        }
+    }
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(Char(c), KeyModifiers::CONTROL)
+    }
+    fn submit(p: &mut Pager) {
+        key(p, Enter);
+        p.run_search(None, || Ok(false)).unwrap();
+    }
+    fn find(p: &mut Pager, query: &str) -> (usize, usize) {
+        type_text(p, query);
+        if p.prompt.is_some() {
+            key(p, Enter);
+        }
+        p.run_search(None, || Ok(false)).unwrap();
+        let hit = p.search.current.unwrap();
+        (hit.line, hit.byte)
+    }
+    #[test]
+    fn directions_repeats_wrap_and_clear() {
+        let mut p = Pager::new(Text::from("cat CAT\ncow\ncat"), Some(1));
+        p.layout(Rect::new(0, 0, 40, 6));
+        key(&mut p, Char('n'));
+        assert_eq!(p.notice.as_deref(), Some("No previous search"));
+        assert_eq!(find(&mut p, r"/(?i)c[a]t"), (0, 0));
+        assert_eq!(find(&mut p, "n"), (0, 4));
+        key(&mut p, ctrl('h'));
+        assert!(!p.search.highlighted);
+        assert_eq!(find(&mut p, "n"), (2, 0));
+        assert!(p.search.highlighted);
+        assert_eq!(find(&mut p, "n"), (0, 0));
+        assert_eq!(p.notice.as_deref(), Some("Wrapped to top"));
+        assert_eq!(find(&mut p, "N"), (2, 0));
+        assert_eq!(p.notice.as_deref(), Some("Wrapped to bottom"));
+        assert_eq!(find(&mut p, "?"), (0, 4));
+        assert_eq!(find(&mut p, "n"), (0, 0));
+        assert_eq!(find(&mut p, "N"), (0, 4));
+        key(&mut p, Esc);
+        assert!(!p.search.highlighted);
+        assert_eq!(find(&mut p, r"?^cat"), (2, 0));
+        assert_eq!(find(&mut p, "n"), (0, 0));
+        type_text(&mut p, "/[");
+        submit(&mut p);
+        assert!(p.notice.as_ref().unwrap().starts_with("Invalid regex"));
+        type_text(&mut p, "/bad");
+        submit(&mut p);
+        assert_eq!(p.notice.as_deref(), Some("Pattern not found"));
+    }
+    #[test]
+    fn prompt_editing_history_and_commands() {
+        let mut p = Pager::new(Text::from("猫cat"), Some(1));
+        p.layout(Rect::new(0, 0, 40, 6));
+        for k in [ctrl('c'), Esc.into()] {
+            type_text(&mut p, "/cancel");
+            key(&mut p, k);
+            assert!(p.prompt.is_none());
+        }
+        type_text(&mut p, "?");
+        key(&mut p, Backspace);
+        assert!(p.prompt.is_none());
+        type_text(&mut p, "/delete this");
+        key(&mut p, ctrl('w'));
+        key(&mut p, ctrl('u'));
+        type_text(&mut p, "猫xct");
+        key(&mut p, Home);
+        key(&mut p, Right);
+        key(&mut p, Delete);
+        key(&mut p, End);
+        key(&mut p, Left);
+        key(&mut p, Char('a'));
+        key(&mut p, ctrl('a'));
+        key(&mut p, ctrl('e'));
+        submit(&mut p);
+        assert_eq!(p.search.history, ["猫cat"]);
+        type_text(&mut p, "/cat!");
+        key(&mut p, Up);
+        key(&mut p, Down);
+        key(&mut p, Backspace);
+        submit(&mut p);
+        assert_eq!(p.search.history, ["猫cat", "cat"]);
+        type_text(&mut p, "?");
+        key(&mut p, Up);
+        key(&mut p, Up);
+        submit(&mut p);
+        assert_eq!(p.search.current.unwrap().byte, 0);
+        for command in [":help", ":h"] {
+            type_text(&mut p, command);
+            key(&mut p, Enter);
+            assert_eq!(p.help, Some(0));
+            key(&mut p, Esc);
+        }
+        type_text(&mut p, ":nope");
+        key(&mut p, Enter);
+        assert_eq!(p.notice.as_deref(), Some("Unknown command"));
+    }
+    #[test]
+    fn highlights_include_tabs_wide_glyphs_and_wrapped_matches() {
+        let mut p = Pager::new(Text::from("猫\tabcd abcd"), Some(1));
+        let mut screen = Terminal::new(TestBackend::new(6, 6)).unwrap();
+        screen.draw(|f| p.draw(f)).unwrap();
+        assert_eq!(find(&mut p, "/abcd"), (0, 4));
+        let frame = screen.draw(|f| p.draw(f)).unwrap();
+        for (x, y) in [(4, 0), (5, 0), (0, 1), (1, 1)] {
+            let cell = &frame.buffer[(x, y)];
+            assert_eq!(cell.fg, Color::Rgb(0x28, 0x2a, 0x2e));
+            assert_eq!(cell.bg, Color::Rgb(0xde, 0x93, 0x5f));
+            assert!(cell.modifier.contains(Modifier::BOLD));
+        }
+        assert_eq!(frame.buffer[(3, 1)].bg, Color::Rgb(0xf0, 0xc6, 0x74));
+        assert_eq!(frame.buffer[(3, 1)].fg, Color::Rgb(0x28, 0x2a, 0x2e));
+        p.monochrome = true;
+        let frame = screen.draw(|f| p.draw(f)).unwrap();
+        assert!(frame.buffer[(4, 0)].modifier.contains(Modifier::REVERSED));
+        assert!(frame.buffer[(3, 1)].modifier.contains(Modifier::UNDERLINED));
+        type_text(&mut p, "/long界query");
+        let frame = screen.draw(|f| p.draw(f)).unwrap();
+        assert_eq!(frame.buffer[(0, 5)].symbol(), "/");
+        assert_eq!(frame.buffer[(4, 5)].symbol(), "y");
+        key(&mut p, ctrl('h'));
+        assert!(p.prompt.is_some());
+        key(&mut p, Esc);
+        p.set_chop(true);
+        screen.draw(|f| p.draw(f)).unwrap();
+        assert_eq!(find(&mut p, "n"), (0, 9));
+        screen.draw(|f| p.draw(f)).unwrap();
+        assert!(p.left > 0);
+    }
+}
+
+#[test]
+fn history_and_match_positions_stay_bounded() {
+    let mut pager = numbered();
+    pager.layout(Rect::new(0, 0, 40, 6));
+    for i in 0..101 {
+        pager.start_search(format!("^{i}$"), false);
+    }
+    assert_eq!(pager.search.history.len(), 100);
+    pager.run_search(None, || Ok(false)).unwrap();
+    assert_eq!(pager.search.current.unwrap().line, 99);
+    pager.search.shift(2, 102);
+    assert_eq!(pager.search.current.unwrap().line, 101);
+    pager.search.shift(-102, 1);
+    assert!(pager.search.current.is_none());
 }

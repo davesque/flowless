@@ -22,7 +22,7 @@ use std::{
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. P toggles pretty-printing. F follows new lines. Ctrl+C or Ctrl+X stops following. ? shows help. q quits."
+    after_help = "j/k move one row, e/y five rows, d/u half a screen, and f/b a full screen. P toggles pretty-printing. F follows new lines. Ctrl+C or Ctrl+X stops following. / and ? search forward and backward. n repeats and N reverses. :h opens help. q quits."
 )]
 pub struct Options {
     /// Fix the column count (default: fit columns to text and terminal size)

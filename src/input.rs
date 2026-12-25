@@ -179,6 +179,14 @@ impl Document {
         Ok(())
     }
 
+    pub fn search(
+        &mut self,
+        pager: &mut Pager,
+        check: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        pager.run_search(self.window.as_mut(), check)
+    }
+
     pub fn refresh(&mut self, pager: &mut Pager, area: Rect) -> io::Result<bool> {
         if self.window.is_none() && self.bytes.len() as u64 > self.settings.limit() {
             self.promote()?;

@@ -9,6 +9,7 @@ use crossterm::event::{
     KeyEventKind,
 };
 use std::{
+    collections::VecDeque,
     io,
     thread,
     time::Duration,
@@ -17,7 +18,7 @@ use std::{
 // A pipe and the controlling terminal can both block indefinitely. Keep
 // exactly one terminal reader, including after the pipe reaches EOF.
 pub struct Events {
-    pending: Option<Event>,
+    pending: VecDeque<Event>,
     keys: Option<crossbeam_channel::Receiver<io::Result<Event>>>,
 }
 
@@ -38,12 +39,12 @@ impl Events {
         });
         Self {
             keys,
-            pending: None,
+            pending: VecDeque::new(),
         }
     }
 
     fn wait(&mut self, doc: &Document, following: bool) -> io::Result<Option<Event>> {
-        if let Some(event) = self.pending.take() {
+        if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
         }
         if let Some(keys) = &self.keys {
@@ -82,6 +83,31 @@ impl Events {
         Ok(None)
     }
 
+    pub fn interrupt_search(&mut self) -> io::Result<bool> {
+        // A pending resize or mouse move must not mask a later interrupt.
+        for _ in 0..32 {
+            if self.pending.len() >= 128 {
+                return Ok(true);
+            }
+            let Some(event) = self.ready()? else { break };
+            if let Event::Key(key) = &event
+                && key.kind != KeyEventKind::Release
+            {
+                if Pager::clears_highlights(*key) {
+                    continue;
+                }
+                if key.code == event::KeyCode::Esc
+                    || key.modifiers.contains(event::KeyModifiers::CONTROL)
+                        && key.code == event::KeyCode::Char('c')
+                {
+                    return Ok(true);
+                }
+            }
+            self.pending.push_back(event);
+        }
+        Ok(false)
+    }
+
     pub fn dispatch(&mut self, document: &Document, pager: &mut Pager) -> io::Result<Action> {
         let Some(event) = self.wait(document, pager.following)? else {
             return Ok(Action::Idle);
@@ -105,12 +131,18 @@ impl Events {
                 let limit = pager.wheel_batch_limit();
                 pager.mouse(mouse, clipboard::copy);
                 for _ in 1..limit {
-                    match self.ready()? {
+                    match if self.pending.is_empty() {
+                        self.ready()?
+                    } else {
+                        self.pending.pop_front()
+                    } {
                         Some(Event::Mouse(next)) if next.kind == mouse.kind => {
                             pager.mouse(next, clipboard::copy)
                         }
                         other => {
-                            self.pending = other;
+                            if let Some(event) = other {
+                                self.pending.push_front(event);
+                            }
                             break;
                         }
                     }
@@ -151,7 +183,7 @@ mod tests {
         let (keys, events) = crossbeam_channel::bounded(1);
         let mut events = Events {
             keys: Some(events),
-            pending: None,
+            pending: VecDeque::new(),
         };
         let mut pager = Pager::new(Default::default(), None);
         tx.send(Ok(vec![b'a'])).unwrap();
@@ -192,7 +224,7 @@ mod tests {
         let (tx, rx) = crossbeam_channel::bounded(16);
         let mut events = Events {
             keys: Some(rx),
-            pending: None,
+            pending: VecDeque::new(),
         };
         let mut pager = Pager::new(Text::from("row\n".repeat(30)), Some(1));
         let area = Rect::new(0, 0, 60, 5);
@@ -211,6 +243,19 @@ mod tests {
         }
         tx.send(Ok(Event::Key(event::KeyCode::Char('q').into())))
             .unwrap();
+        tx.send(Ok(Event::Key(event::KeyEvent::new(
+            event::KeyCode::Char('h'),
+            event::KeyModifiers::CONTROL,
+        ))))
+        .unwrap();
+        assert!(!events.interrupt_search().unwrap());
+        assert_eq!(events.pending.len(), 9);
+        tx.send(Ok(Event::Key(event::KeyEvent::new(
+            event::KeyCode::Char('c'),
+            event::KeyModifiers::CONTROL,
+        ))))
+        .unwrap();
+        assert!(events.interrupt_search().unwrap());
         for last in [8, 10, 8] {
             assert!(matches!(
                 events.dispatch(&doc, &mut pager).unwrap(),
@@ -237,7 +282,7 @@ mod tests {
         let (keys, events) = crossbeam_channel::bounded(1);
         let mut events = Events {
             keys: Some(events),
-            pending: None,
+            pending: VecDeque::new(),
         };
         tx.send(Ok(b"one".to_vec())).unwrap();
         let key = Event::Resize(120, 40);

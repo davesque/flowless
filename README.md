@@ -46,7 +46,9 @@ including wrapped continuations.
 | `h` / `l` | Back / forward one column |
 | Left / Right | Pan one data column in pretty-printed CSV and TSV, or half a display column in other views |
 | `S` | Toggle line wrapping and reset horizontal position |
-| `?` | Show or close help. Use `j` and `k` to scroll help |
+| `/` / `?` | Search forward / backward |
+| `n` / `N` | Repeat the search in the same / opposite direction |
+| `:h`, `:help`, F1 | Open help. Scroll with `j` and `k`, then close with `q` or Esc |
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
@@ -54,6 +56,34 @@ including wrapped continuations.
 | `F` | Jump to the end and follow new lines, or stop following |
 | Ctrl+C, Ctrl+X, Esc | Stop following and stay in the pager |
 | `q` | Quit (Esc and Ctrl+C also quit during normal reading) |
+
+## Search
+
+Type `/` for a forward search or `?` for a backward search, enter a pattern,
+and press Enter. Try `/(?i)error` to find “error” in any case or `?\bTODO\b`
+to find a previous whole-word match. Flowless uses Rust regular expressions.
+Lookaround and backreferences are unavailable.
+
+Search starts at the first visible row for `/` and the last visible row for
+`?`. Matches appear in gold with the current match in bold orange. Press
+`n` to continue or `N` to go the other way. The status bar tells you when
+the search wraps. While browsing, press Esc or Ctrl+H to clear the highlights. You can still
+press `n` or `N` to resume.
+
+Search covers the current view of the document, including pages outside the
+viewport. In pretty mode, patterns match the formatted text. A match can span
+wrapped rows within a line. It cannot cross a line break or a page split inside
+an oversized line.
+
+| Prompt keys | Action |
+| --- | --- |
+| Enter | Search, using the previous pattern if the prompt is empty |
+| Esc, Ctrl+C | Cancel the prompt or interrupt a running search |
+| Backspace | Delete the previous character or cancel an empty prompt |
+| Left / Right | Move the cursor |
+| Home / End, Ctrl+A / Ctrl+E | Move to the start / end |
+| Ctrl+U / Ctrl+W | Delete to the start / delete the previous word |
+| Up / Down | Browse the last 100 patterns from this session |
 
 ## Select and scroll with the mouse
 

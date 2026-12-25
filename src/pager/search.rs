@@ -1,0 +1,303 @@
+//! Search logical lines before wrapping. Only the active match survives a redraw.
+use super::{
+    Pager,
+    window::Window,
+};
+use crate::document::Lines;
+use regex::Regex;
+use std::{
+    io,
+    ops::Range,
+    time::{
+        Duration,
+        Instant,
+    },
+};
+use unicode_width::UnicodeWidthStr;
+
+#[derive(Default)]
+pub(super) struct Search {
+    pub history: Vec<String>,
+    regex: Option<Regex>,
+    backward: bool,
+    pub highlighted: bool,
+    pub current: Option<Hit>,
+    pub requested: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Hit {
+    pub line: usize,
+    pub byte: usize,
+}
+
+impl Search {
+    pub fn shift(&mut self, delta: isize, len: usize) {
+        self.current = self.current.and_then(|hit| {
+            let line = hit.line.checked_add_signed(delta)?;
+            (line < len).then_some(Hit { line, ..hit })
+        });
+    }
+
+    pub fn realign(&mut self, line: usize, old: &str, new: &str) {
+        if let Some(hit) = self.current.filter(|hit| hit.line == line)
+            && let Some(regex) = &self.regex
+        {
+            // Width changes insert padding. Preserve the occurrence within the row.
+            self.current = regex
+                .find_iter(old)
+                .position(|m| m.start() == hit.byte)
+                .and_then(|n| regex.find_iter(new).nth(n))
+                .map(|m| Hit {
+                    line,
+                    byte: m.start(),
+                });
+        }
+    }
+
+    pub fn highlights(&self, line: usize, text: &str) -> Vec<(Range<usize>, bool)> {
+        let Some(regex) = self.regex.as_ref().filter(|_| self.highlighted) else {
+            return Vec::new();
+        };
+        let mut column = 0;
+        let mut previous = 0;
+        regex
+            .find_iter(text)
+            .map(|m| {
+                let start = advance(column, &text[previous..m.start()]);
+                column = advance(start, m.as_str());
+                previous = m.end();
+                let current = self.current
+                    == Some(Hit {
+                        line,
+                        byte: m.start(),
+                    });
+                (start..column.max(start + 1), current)
+            })
+            .collect()
+    }
+}
+
+fn advance(mut column: usize, text: &str) -> usize {
+    for part in text.split_inclusive('\t') {
+        if let Some(s) = part.strip_suffix('\t') {
+            column += s.width();
+            column += 4 - column % 4;
+        } else {
+            column += part.width();
+        }
+    }
+    column
+}
+
+pub(super) struct Scan<'a> {
+    regex: &'a Regex,
+    pub backward: bool,
+    check: &'a mut dyn FnMut() -> io::Result<bool>,
+    last: Option<Instant>,
+    pub canceled: bool,
+}
+
+impl Scan<'_> {
+    pub fn stop(&mut self) -> io::Result<bool> {
+        if self
+            .last
+            .is_none_or(|t| t.elapsed() >= Duration::from_millis(12))
+        {
+            self.canceled = (self.check)()?;
+            self.last = Some(Instant::now());
+        }
+        Ok(self.canceled)
+    }
+
+    // Half-open ranges allow the wrap pass to include the previous match.
+    pub fn find(
+        &mut self,
+        lines: &Lines,
+        range: Range<usize>,
+        bytes: Range<usize>,
+    ) -> io::Result<Option<Hit>> {
+        for n in 0..range.len() {
+            if n % 64 == 0 && self.stop()? {
+                return Ok(None);
+            }
+            let line = if self.backward {
+                range.end - 1 - n
+            } else {
+                range.start + n
+            };
+            let text = lines.lines[line].to_string();
+            let mut found = None;
+            for m in self.regex.find_iter(&text) {
+                if (line != range.start || m.start() >= bytes.start)
+                    && (line + 1 != range.end || m.start() < bytes.end)
+                {
+                    found = Some(Hit {
+                        line,
+                        byte: m.start(),
+                    });
+                    if !self.backward {
+                        break;
+                    }
+                }
+            }
+            if found.is_some() {
+                return Ok(found);
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Pager {
+    pub(super) fn start_search(&mut self, pattern: String, backward: bool) {
+        if !pattern.is_empty() {
+            match Regex::new(&pattern) {
+                Ok(regex) => self.search.regex = Some(regex),
+                Err(error) => {
+                    self.notice = Some(format!(
+                        "Invalid regex: {}",
+                        error.to_string().lines().last().unwrap_or_default()
+                    ));
+                    return;
+                }
+            }
+            if self.search.history.last() != Some(&pattern) {
+                self.search.current = None;
+                if self.search.history.len() == 100 {
+                    self.search.history.remove(0);
+                }
+                self.search.history.push(pattern);
+            }
+        }
+        self.search.backward = backward;
+        self.repeat_search(false);
+    }
+
+    pub(super) fn repeat_search(&mut self, reverse: bool) {
+        if self.search.regex.is_none() {
+            self.notice = Some("No previous search".into());
+            return;
+        }
+        self.following = false;
+        self.search.requested = Some(self.search.backward ^ reverse);
+        self.notice = Some("Searching…  Ctrl+C cancel".into());
+    }
+
+    pub fn searching(&self) -> bool {
+        self.search.requested.is_some()
+    }
+
+    pub fn run_search(
+        &mut self,
+        window: Option<&mut Window>,
+        mut check: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let Some(backward) = self.search.requested.take() else {
+            return Ok(());
+        };
+        let regex = self.search.regex.as_ref().unwrap().clone();
+        let mut scan = Scan {
+            regex: &regex,
+            backward,
+            check: &mut check,
+            last: None,
+            canceled: false,
+        };
+        let paged = window.is_some();
+        let len = self.document.lines.len();
+        let mut wrapped = false;
+        let mut result = None;
+        if len > 0 {
+            let first = self.visible().next();
+            let last = self.visible().last();
+            let current = self.search.current.filter(|hit| {
+                first.is_some_and(|r| r.source <= hit.line)
+                    && last.is_some_and(|r| hit.line <= r.source)
+            });
+            let anchor = if backward { last } else { first };
+            let line = current.map_or_else(|| anchor.map_or(0, |row| row.source), |h| h.line);
+            let byte = current.map_or_else(
+                || {
+                    let Some(row) = anchor else { return 0 };
+                    let edge =
+                        row.offset + self.left + if backward { usize::from(self.width) } else { 0 };
+                    let mut cells = 0;
+                    let text = self.document.lines[line].to_string();
+                    for (i, c) in text.char_indices() {
+                        if cells >= edge {
+                            return i;
+                        }
+                        cells = advance(cells, c.encode_utf8(&mut [0; 4]));
+                    }
+                    if backward { usize::MAX } else { text.len() }
+                },
+                |h| h.byte + usize::from(!backward),
+            );
+            let before = (0..line + 1, 0..byte);
+            let after = (line..len, byte..usize::MAX);
+            let (initial, remaining) = if backward {
+                (before, after)
+            } else {
+                (after, before)
+            };
+            result = scan.find(&self.document, initial.0, initial.1)?;
+            if result.is_none()
+                && !scan.canceled
+                && let Some(window) = window
+            {
+                result = window.search_pages(self, &mut scan, &mut wrapped)?;
+            }
+            if result.is_none() && !scan.canceled {
+                wrapped = true;
+                result = scan.find(&self.document, remaining.0, remaining.1)?;
+            }
+        }
+        if scan.canceled {
+            self.notice = Some("Search canceled".into());
+            return Ok(());
+        }
+        self.search.highlighted = true;
+        self.search.current = result;
+        self.notice = match result {
+            None => Some("Pattern not found".into()),
+            Some(hit) => {
+                self.reveal(hit);
+                if !paged {
+                    self.top = self.top.min(self.end());
+                }
+                wrapped.then(|| {
+                    if backward {
+                        "Wrapped to bottom".into()
+                    } else {
+                        "Wrapped to top".into()
+                    }
+                })
+            }
+        };
+        Ok(())
+    }
+
+    fn reveal(&mut self, hit: Hit) {
+        let text = self.document.lines[hit.line].to_string();
+        let cell = advance(0, &text[..hit.byte]);
+        let index = self
+            .rows
+            .partition_point(|r| r.source < hit.line || r.source == hit.line && r.offset <= cell)
+            .saturating_sub(1);
+        self.top = index as isize;
+        if self.chop {
+            let width = usize::from(self.width).max(1);
+            if cell < self.left || cell >= self.left + width {
+                self.left = cell;
+                if let Some(starts) = self.document.lines[hit.line].source.column_starts() {
+                    self.pan_column = starts
+                        .partition_point(|&start| start <= cell)
+                        .saturating_sub(1);
+                    self.left = starts[self.pan_column].max(cell.saturating_sub(width / 2));
+                    self.pan_inset = self.left - starts[self.pan_column];
+                }
+            }
+        }
+    }
+}
