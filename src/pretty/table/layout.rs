@@ -2,6 +2,7 @@ use super::schema::Column;
 use csv::StringRecord;
 use std::borrow::Cow;
 use unicode_width::UnicodeWidthStr;
+
 pub(super) fn escaped(field: &str) -> Cow<'_, str> {
     if !field.contains(['\n', '\r', '\t']) {
         return Cow::Borrowed(field);

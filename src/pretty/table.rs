@@ -31,6 +31,7 @@ use std::{
     },
     sync::Arc,
 };
+
 impl Settings {
     pub(super) fn table(self, input: &[u8]) -> Option<Vec<u8>> {
         if unbalanced(input) {

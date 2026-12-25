@@ -19,6 +19,7 @@ use crate::{
         Paging,
     },
 };
+
 pub const LIMIT: u64 = 256 * 1024;
 pub const BLOCK: usize = 8192;
 pub const MAX_LINE: usize = 64 * 1024;
@@ -55,12 +56,15 @@ impl PageCache {
             pages: VecDeque::new(),
         })
     }
+
     pub fn pages(&self) -> &VecDeque<Page> {
         &self.pages
     }
+
     pub fn clear(&mut self) {
         self.pages.clear();
     }
+
     pub fn push(&mut self, page: Page, back: bool) {
         if back {
             self.pages.push_front(page);
@@ -68,10 +72,12 @@ impl PageCache {
             self.pages.push_back(page);
         }
     }
+
     pub fn refresh_len(&mut self) -> io::Result<u64> {
         let len = self.file.metadata()?.len();
         Ok(std::mem::replace(&mut self.len, len))
     }
+
     pub fn append(&mut self, bytes: &[u8], following: bool) -> io::Result<Option<Page>> {
         self.file.seek(SeekFrom::End(0))?;
         self.file.write_all(bytes)?;
@@ -95,6 +101,7 @@ impl PageCache {
             .pop_back_if(|p| p.lines <= after)
             .map(|p| (false, p.lines))
     }
+
     #[cfg(test)]
     pub fn file(&mut self) -> &mut File {
         &mut self.file

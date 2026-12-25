@@ -787,3 +787,40 @@ fn benchmark_table() {
         }
     }
 }
+
+#[test]
+fn explicit_syntax_realigns_only_mapped_pages() {
+    let mut file = tempfile().unwrap();
+    // Both long runs fill one read each. The middle page has inconsistent field counts.
+    write!(
+        file,
+        "a,b\n{}bad!\n{}longer,word\n",
+        "x,1\n".repeat(2046),
+        "x,1\n".repeat(2045)
+    )
+    .unwrap();
+    let mut window = Window::new(
+        file,
+        ColorMode::Auto,
+        Syntax::Explicit(crate::syntax::language("json").unwrap()),
+        Settings {
+            format: Format::Csv,
+            indent: 2,
+        },
+    )
+    .unwrap();
+    let mut pager = Pager::new(Text::default(), Some(1));
+    pager.pretty = true;
+    page(&mut window, &mut pager);
+    while window.cache.pages().back().unwrap().end.offset < window.cache.len {
+        let edge = window.cache.pages().back().unwrap().end;
+        window.load(edge, false, &mut pager).unwrap();
+    }
+    let lines = &pager.document.lines;
+    assert_eq!(lines[1].to_string(), "x       1");
+    assert!(lines[1].spans.iter().any(|span| span.style.fg.is_some()));
+    assert_eq!(lines[1].source.selected(0..usize::MAX), Some("x,1"));
+    assert_eq!(lines[2047].to_string(), "bad!");
+    assert_eq!(lines[2047].source, SourceMap::Identity);
+    assert_eq!(lines.last().unwrap().to_string(), "longer  word");
+}

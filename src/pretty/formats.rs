@@ -182,6 +182,24 @@ impl Settings {
 mod tests {
     use super::*;
 
+    #[test]
+    fn seek_output_is_reserved_for_tables_and_json_fragments() {
+        for format in [Format::Yaml, Format::Toml, Format::Xml, Format::Jsonl] {
+            let settings = Settings {
+                format,
+                ..Default::default()
+            };
+            assert!(!settings.supports_seek());
+            let mut output = Vec::new();
+            assert!(
+                settings
+                    .redirect_large(io::Cursor::new(b"[]"), &mut output)
+                    .is_err()
+            );
+            assert!(output.is_empty());
+        }
+    }
+
     fn render(format: Format, source: &str, indent: usize) -> String {
         let bytes = Settings { format, indent }
             .render(source.as_bytes())

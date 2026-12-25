@@ -1,15 +1,14 @@
+mod cli;
 mod clipboard;
 mod decoder;
 mod document;
+mod events;
 mod highlight;
 mod input;
 mod pager;
 mod pretty;
-mod syntax;
-
-mod cli;
-mod events;
 mod redirect;
+mod syntax;
 
 use clap::CommandFactory;
 use cli::Options;

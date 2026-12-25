@@ -11,6 +11,7 @@ use std::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Field {
     pub shown: Range<usize>,

@@ -17,6 +17,7 @@ use std::{
     sync::Arc,
 };
 use unicode_width::UnicodeWidthStr;
+
 pub(super) fn boolean(value: &str) -> bool {
     value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("false")
 }

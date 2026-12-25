@@ -30,10 +30,8 @@ use crate::{
         Decoder,
         DocumentUpdate,
     },
-
     pretty::{
         self,
-
         Paging,
         Settings,
     },
@@ -81,6 +79,7 @@ impl Window {
             table: Default::default(),
         })
     }
+
     pub fn append(&mut self, bytes: &[u8], pager: &mut Pager) -> io::Result<()> {
         if let Some(page) = self.cache.append(bytes, pager.following)? {
             pager.update(DocumentUpdate {
@@ -91,6 +90,7 @@ impl Window {
         }
         Ok(())
     }
+
     fn table_page(
         &mut self,
         data: &[u8],
@@ -247,6 +247,7 @@ impl Window {
             pager.evict(front, lines);
         }
     }
+
     pub fn sync(&mut self, pager: &mut Pager, area: Rect) -> io::Result<bool> {
         let mut jump = pager.jump.take();
         if pager.following || jump.is_some() {

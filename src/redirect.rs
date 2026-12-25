@@ -27,6 +27,7 @@ impl Options {
         }
         self.redirect(file)
     }
+
     fn copy(
         &self,
         mut input: impl Read,
