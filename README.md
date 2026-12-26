@@ -2,7 +2,7 @@
 
 Flowless is a pager for wide terminals. It works a lot like `less`, but content flows across multiple panes, allowing you to take advantage of extra terminal space and see more of a file or stream at once. It also has a few other niceties, such as:
 
-* Syntax highlighting
+* Syntax highlighting (works even in Git diff/log patches!)
 * Pretty-printing (JSON, JSONL, XML, etc.)
 * CSV/TSV formatting
 
