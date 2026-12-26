@@ -1,7 +1,6 @@
 # Flowless
 
-Flowless is a terminal pager for wide screens. It works much like `less`,
-except text flows down one pane and into the next, like newspaper columns.
+Flowless is a pager for wide terminals. It works a lot like `less`, but content flows across multiple panes, allowing you to take advantage of extra terminal space and see more of a file or stream at once.
 
 ![Six JSON Lines records flowing down three panes, two records per pane](docs/readings.png)
 
