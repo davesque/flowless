@@ -1,6 +1,12 @@
 # Flowless
 
-Flowless is a pager for wide terminals. It works a lot like `less`, but content flows across multiple panes, allowing you to take advantage of extra terminal space and see more of a file or stream at once. It also has a few other niceties, such as syntax highlighting, pretty-printing, and CSV/TSV formatting. It's pretty fast too! Paging through a 1GB file and a 1KB file won't feel much different.
+Flowless is a pager for wide terminals. It works a lot like `less`, but content flows across multiple panes, allowing you to take advantage of extra terminal space and see more of a file or stream at once. It also has a few other niceties, such as:
+
+* Syntax highlighting
+* Pretty-printing (JSON, JSONL, XML, etc.)
+* CSV/TSV formatting
+
+It's fast too! Paging through a 1GB file and a 1KB file won't feel much different, because Flowless reads at an offset and backtracks only as far as it needs to do syntax highlighting or pretty-printing.
 
 ![Six JSON Lines records flowing down three panes, two records per pane](docs/readings.png)
 
