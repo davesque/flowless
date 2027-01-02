@@ -43,6 +43,7 @@ The setting lasts until you quit.
 | `d` / `u` | Forward / back half a screen |
 | `f`, Space, Page Down / `b`, Page Up | Forward / back a full screen |
 | `g`, Home / `G`, End | Start / end |
+| `[` / `]` | Previous / next file header in a Git diff |
 | `P` | Toggle pretty-printing |
 | `H` | Toggle header detection in pretty-printed CSV and TSV tables |
 | `F` | Jump to the end and follow new lines |
@@ -298,8 +299,14 @@ and removed lines in red. Both sides keep their signs and syntax colors.
 A stronger background marks changed words in paired lines. Very long
 lines and large change blocks may show only line-level highlighting.
 
-Flowless detects `diff --git` headers automatically. It preserves existing
-ANSI colors in other input unless you explicitly replace or remove them.
+Each `diff --git` header has a blue-gray background. Press `]` to bring the
+next header to the top of the leftmost pane. Press `[` to jump to the
+nearest header above the top row. From inside a file, that takes you to
+its header. Press `[` again for the previous file. These jumps stop at
+either end and keep your search pattern.
+
+Flowless detects Git patches automatically. It preserves existing ANSI
+colors in other input unless you explicitly replace or remove them.
 
 - `git diff --color=always | flowless -R` keeps Git’s colors.
   You can also use `--preserve-color`.

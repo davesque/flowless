@@ -333,7 +333,9 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
     let mut offset = 0;
     let mut byte = 0;
     let mut consumed = 0;
-    let mut output = Line::default();
+    // Carry line-wide backgrounds through every wrapped row, including its padding.
+    let new_row = || Line::default().style(line.style);
+    let mut output = new_row();
     for glyph in glyphs(line) {
         let tab = glyph.symbol == "\t";
         let count = if tab { glyph.cells.len() } else { 1 };
@@ -350,7 +352,7 @@ fn wrap(rows: &mut Vec<Row>, source: usize, line: &crate::document::DocumentLine
                     offset,
                     byte,
                     end_byte: consumed + usize::from(i > 0),
-                    line: std::mem::take(&mut output),
+                    line: std::mem::replace(&mut output, new_row()),
                 });
                 offset = start;
                 byte = consumed;

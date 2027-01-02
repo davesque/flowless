@@ -332,6 +332,9 @@ impl Pager {
                 self.prompt = Some(prompt::Prompt::new(prefix, self.search.history.len()))
             }
             KeyCode::Char('n' | 'N') => self.repeat_search(key.code == KeyCode::Char('N')),
+            KeyCode::Char('[' | ']') if !ctrl => {
+                self.request_search(search::Request::GitFile(key.code == KeyCode::Char('[')));
+            }
             KeyCode::Esc => self.search.highlighted = false,
             _ if Self::clears_highlights(key) => self.search.highlighted = false,
             KeyCode::Char('H') if self.pretty && self.format.table() => {

@@ -40,6 +40,7 @@ use std::{
   d/u   Move half a screen          f/b   Move a full screen
   /     Search forward by regex     ?     Search backward by regex
   n     Repeat search               N     Reverse search
+  [     Previous file in Git diff   ]     Next file in Git diff
   P     Toggle pretty-printing      S     Toggle wrapping
   F     Follow new lines            Esc, Ctrl+C, Ctrl+X   Stop following
   :h    Open full help              q     Quit"

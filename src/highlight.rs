@@ -22,16 +22,36 @@ use ratatui::{
     },
 };
 
-pub fn is_patch(input: &str) -> bool {
-    input.lines().any(|line| {
-        let mut line = line;
-        while let Some(escape) = line.strip_prefix("\x1b[")
-            && let Some((_, rest)) = escape.split_once('m')
-        {
-            line = rest;
+const GIT_HEADER: &str = "diff --git ";
+
+pub fn has_git_header(bytes: impl Iterator<Item = u8>) -> bool {
+    bytes.take(GIT_HEADER.len()).eq(GIT_HEADER.bytes())
+}
+
+// Inspect only the prefix of each logical line. Keep the byte offset of any
+// leading Git colors so a jump never lands in the middle of an escape.
+pub fn git_header_offsets(input: &[u8]) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    // Skip entire blocks without a header before checking individual lines.
+    let starts = memchr::memmem::find(input, GIT_HEADER.as_bytes()).map(|_| {
+        std::iter::once(0).chain(memchr::memchr2_iter(b'\r', b'\n', input).map(|i| i + 1))
+    });
+    starts.into_iter().flatten().filter(move |&i| {
+        let bytes = &input[i..];
+        if bytes.starts_with(b"\x1b") {
+            let end = memchr::memchr2(b'\r', b'\n', bytes).unwrap_or(bytes.len());
+            has_git_header(
+                anstream::adapter::strip_bytes(&bytes[..end])
+                    .flatten()
+                    .copied(),
+            )
+        } else {
+            bytes.starts_with(GIT_HEADER.as_bytes())
         }
-        line.starts_with("diff --git ")
     })
+}
+
+pub fn is_patch(input: &[u8]) -> bool {
+    git_header_offsets(input).next().is_some()
 }
 
 #[derive(Clone, Default)]
@@ -164,13 +184,16 @@ impl Patch {
         }
         self.changes.flush(text);
         let line = match kind {
-            Record::File | Record::Hunk => {
+            Record::GitHeader | Record::File | Record::Hunk => {
                 self.old = self.parser.old.map(Source::new);
                 self.new = self.parser.new.map(Source::new);
-                let style = if kind == Record::File {
-                    Style::default().bold()
-                } else {
-                    Style::default().fg(Color::Cyan)
+                let style = match kind {
+                    Record::GitHeader => Style::default()
+                        .bold()
+                        .fg(Color::Rgb(0xc5, 0xd5, 0xe4))
+                        .bg(Color::Rgb(0x29, 0x32, 0x40)),
+                    Record::File => Style::default().bold(),
+                    _ => Style::default().fg(Color::Cyan),
                 };
                 Line::styled(raw.to_owned(), style)
             }

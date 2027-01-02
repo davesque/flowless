@@ -6,9 +6,21 @@ use crate::decoder::{
 
 #[test]
 fn patch_detection_ignores_commit_text_and_handles_colors() {
-    assert!(is_patch("commit abc\n\ndiff --git a/x b/x"));
-    assert!(is_patch("\x1b[1mdiff --git a/x b/x\x1b[m"));
-    assert!(!is_patch("  example: diff --git a/x b/x"));
+    assert!(is_patch(b"commit abc\n\ndiff --git a/x b/x"));
+    assert!(is_patch(b"\x1b[1mdiff --git a/x b/x\x1b[m"));
+    assert!(!is_patch(b"  example: diff --git a/x b/x"));
+}
+
+#[test]
+fn git_header_offsets_respect_line_starts_and_ansi_prefixes() {
+    let input = b"commit \xff\r\n+diff --git fake\r\x1b[1m\x1b[36mdiff --git a/old b/old\x1b[m\n-diff --git fake\ndiff --git a/end b/end\n diff --git fake";
+    let mut headers = git_header_offsets(input);
+    assert!(input[headers.next().unwrap()..].starts_with(b"\x1b[1m"));
+    assert!(input[headers.next_back().unwrap()..].starts_with(b"diff --git a/end"));
+    assert_eq!(headers.next(), None);
+    assert!(!is_patch(
+        b"-- diff --git a/b b/b\n\x1b[32m+diff --git a/x b/x"
+    ));
 }
 
 #[test]

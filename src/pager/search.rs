@@ -60,6 +60,11 @@ impl SearchCase {
     }
 }
 
+pub(super) enum Request {
+    Pattern(bool),
+    GitFile(bool),
+}
+
 #[derive(Default)]
 pub(super) struct Search {
     pub history: Vec<String>,
@@ -67,7 +72,7 @@ pub(super) struct Search {
     backward: bool,
     pub highlighted: bool,
     pub current: Option<Hit>,
-    pub requested: Option<bool>,
+    requested: Option<Request>,
     pub reveal_pending: bool,
 }
 
@@ -245,8 +250,12 @@ impl Pager {
             self.notice = Some("No previous search".into());
             return;
         }
+        self.request_search(Request::Pattern(self.search.backward ^ reverse));
+    }
+
+    pub(super) fn request_search(&mut self, request: Request) {
         self.following = false;
-        self.search.requested = Some(self.search.backward ^ reverse);
+        self.search.requested = Some(request);
         self.notice = Some("Searching…  Ctrl+C cancel".into());
     }
 
@@ -259,8 +268,10 @@ impl Pager {
         mut window: Option<&mut Window>,
         mut check: impl FnMut() -> io::Result<bool>,
     ) -> io::Result<()> {
-        let Some(backward) = self.search.requested.take() else {
-            return Ok(());
+        let backward = match self.search.requested.take() {
+            Some(Request::Pattern(backward)) => backward,
+            Some(Request::GitFile(backward)) => return self.jump_file(window, backward, check),
+            None => return Ok(()),
         };
         let regex = self.search.regex.as_ref().unwrap().clone();
         let mut scan = Scan {
@@ -370,6 +381,57 @@ impl Pager {
                 })
             }
         };
+        Ok(())
+    }
+
+    // A file motion is relative to the top row, independent of the active regex.
+    fn jump_file(
+        &mut self,
+        window: Option<&mut Window>,
+        backward: bool,
+        mut check: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let header = |line: &DocumentLine| {
+            matches!(line.source, SourceMap::Identity)
+                && crate::highlight::has_git_header(
+                    line.spans.iter().flat_map(|s| s.content.bytes()),
+                )
+        };
+        // A wrapped continuation is below its own header. Before BOF, the
+        // first real row is still ahead of us.
+        let split = self.row_anchor().map_or(0, |(line, offset)| {
+            line + usize::from(!backward || offset > 0)
+        });
+        let (before, after) = self.document.lines.split_at(split);
+        let target = if backward {
+            before.iter().rposition(header)
+        } else {
+            after.iter().position(header).map(|i| split + i)
+        };
+
+        let mut canceled = false;
+        if let Some(line) = target {
+            self.restore_row((line, 0));
+        } else if let Some(window) = window
+            && let Some(offset) = window.find_file(backward, || {
+                canceled = check()?;
+                Ok(canceled)
+            })?
+        {
+            window.open_file_at(self, offset)?;
+        } else {
+            let message = if canceled {
+                "Search canceled"
+            } else if backward {
+                "No previous file"
+            } else {
+                "No next file"
+            };
+            self.notice = Some(message.into());
+            return Ok(());
+        }
+        self.pan_to(0);
+        self.notice = None;
         Ok(())
     }
 

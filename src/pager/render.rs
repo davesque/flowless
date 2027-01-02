@@ -226,6 +226,7 @@ fn draw_slice(frame: &mut Frame, rect: Rect, line: &Line<'_>, left: usize) {
         frame.render_widget(line, rect);
         return;
     }
+    frame.buffer_mut().set_style(rect, line.style);
     let mut pos = 0;
     let right = left + usize::from(rect.width);
     for glyph in line.styled_graphemes(Style::default()) {

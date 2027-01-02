@@ -31,6 +31,74 @@ fn press(pager: &mut Pager, key: char) -> bool {
     pager.handle(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE))
 }
 
+fn move_file(pager: &mut Pager, key: char) {
+    assert!(press(pager, key));
+    assert!(pager.searching());
+    pager.run_search(None, || Ok(false)).unwrap();
+}
+
+#[test]
+fn git_file_jumps_use_the_top_row_and_leave_search_alone() {
+    let text = "diff --git a/one b/one\n--- a/one\n+++ b/one\n@@ -1 +1 @@\n-diff --git x y\n+diff --git a b\n diff --git a b\ndiff --git a/two b/two\nend";
+    let mut pager = Pager::new(Text::from(text), Some(2));
+    let area = Rect::new(0, 0, 81, 6);
+    pager.layout(area);
+    pager.start_search("one".into(), false);
+    pager.run_search(None, || Ok(false)).unwrap();
+    let current = pager.search.current;
+
+    move_file(&mut pager, ']');
+    pager.layout(area);
+    assert_eq!(pager.row_anchor(), Some((7, 0)));
+    assert_eq!(pager.search.current, current);
+    assert!(pager.search.highlighted);
+    assert_eq!(pager.search.history, ["one"]);
+    move_file(&mut pager, ']');
+    assert_eq!(pager.top, 7);
+    assert_eq!(pager.notice.as_deref(), Some("No next file"));
+    move_file(&mut pager, '[');
+    assert_eq!(pager.top, 0);
+    move_file(&mut pager, '[');
+    assert_eq!(pager.notice.as_deref(), Some("No previous file"));
+
+    press(&mut pager, 'K');
+    assert_eq!(pager.top, -1);
+    move_file(&mut pager, ']');
+    assert_eq!(pager.top, 0);
+    press(&mut pager, 'n');
+    pager.run_search(None, || Ok(false)).unwrap();
+    assert!(pager.search.current.unwrap().byte > current.unwrap().byte);
+}
+
+#[test]
+fn git_headers_fill_wrapped_rows_and_jumps_reset_pan() {
+    let input = "intro\ndiff --git a/long-name b/long-name\n--- a/long-name\n+++ b/long-name\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new";
+    let mut pager = Pager::new(crate::highlight::Patch::default().page(input), Some(2));
+    let mut screen = Terminal::new(TestBackend::new(41, 5)).unwrap();
+    screen.draw(|f| pager.draw(f)).unwrap();
+    move_file(&mut pager, ']');
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    let band = frame.buffer[(0, 0)].bg;
+    assert_ne!(band, Color::Reset);
+    assert_eq!(frame.buffer[(19, 1)].bg, band);
+    assert_eq!(frame.buffer[(0, 2)].bg, Color::Reset);
+    assert_eq!(frame.buffer[(20, 0)].bg, Color::Reset);
+
+    press(&mut pager, 'j');
+    assert_eq!(pager.row_anchor(), Some((1, 20)));
+    move_file(&mut pager, '[');
+    assert_eq!(pager.row_anchor(), Some((1, 0)));
+    press(&mut pager, 'S');
+    screen.draw(|f| pager.draw(f)).unwrap();
+    pager.handle(KeyCode::Right.into());
+    let frame = screen.draw(|f| pager.draw(f)).unwrap();
+    assert_eq!(frame.buffer[(19, 3)].bg, band);
+    assert!(pager.left > 0);
+    move_file(&mut pager, ']');
+    assert_eq!(pager.left, 0);
+    assert_eq!(pager.row_anchor(), Some((4, 0)));
+}
+
 #[test]
 fn logical_lines_stay_stable_across_wrapping_and_resize() {
     let mut pager = Pager::new(Text::from("abcdefghijklmnop\nlast"), Some(1));
@@ -1692,6 +1760,7 @@ fn help_groups_commands_and_reflows_on_resize() {
                 "j / k   ↓ / ↑",
                 "f / b   PgDn / PgUp",
                 "g / G   Home / End",
+                "[ / ]",
                 "← / →",
                 "↑ / ↓",
                 "Home/End   Ctrl+A/Ctrl+E",

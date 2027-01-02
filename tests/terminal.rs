@@ -344,6 +344,49 @@ fn piped_language_list_toggles_between_raw_tsv_and_a_styled_table() {
 }
 
 #[test]
+fn brackets_jump_to_git_headers_in_the_first_pane_of_a_pipe() {
+    let mut term = Terminal::start(flowless().args(["-n", "2"]).stdin(Stdio::piped()));
+    let mut pipe = term.child.stdin.take().unwrap();
+    writeln!(
+        pipe,
+        "commit 123\ndiff --git a/one b/one\n--- a/one\n+++ b/one"
+    )
+    .unwrap();
+    term.expect("lines 1–4/4");
+    term.key(b']');
+    term.expect("lines 2–4/4");
+    let screen = term.parser.screen();
+    assert!(screen.contents().starts_with("diff --git a/one b/one"));
+    let band = screen.cell(0, 0).unwrap().bgcolor();
+    assert_ne!(band, Color::Default);
+    assert_eq!(screen.cell(0, 48).unwrap().bgcolor(), band);
+    assert_eq!(screen.cell(0, 49).unwrap().bgcolor(), Color::Default);
+    assert_eq!(screen.cell(1, 0).unwrap().bgcolor(), Color::Default);
+
+    writeln!(
+        pipe,
+        "\x1b[1mdiff --git a/two b/two\x1b[m\nBinary files differ"
+    )
+    .unwrap();
+    term.expect("lines 2–6/6");
+    term.key(b']');
+    term.expect("lines 5–6/6");
+    let screen = term.parser.screen();
+    assert!(screen.contents().starts_with("diff --git a/two b/two"));
+    assert_eq!(screen.cell(0, 0).unwrap().bgcolor(), band);
+    assert_eq!(screen.cell(2, 0).unwrap().contents(), "~");
+    term.key(b'[');
+    term.expect("lines 2–6/6");
+    assert!(
+        term.parser
+            .screen()
+            .contents()
+            .starts_with("diff --git a/one b/one")
+    );
+    term.quit();
+}
+
+#[test]
 fn patch_colors_work_without_external_programs() {
     let dir = tempdir().unwrap();
     let mut patch = NamedTempFile::new().unwrap();

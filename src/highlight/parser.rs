@@ -7,6 +7,7 @@ use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Record {
+    GitHeader,
     File,
     Hunk,
     Removed,
@@ -50,9 +51,9 @@ impl Parser {
     }
 
     pub fn record(&mut self, line: &str) -> Record {
-        if line.starts_with("diff --git ") {
+        if line.starts_with(super::GIT_HEADER) {
             *self = Self::default();
-            return Record::File;
+            return Record::GitHeader;
         }
         if let Some(counts) = ranges(line) {
             self.remaining = Some(counts);

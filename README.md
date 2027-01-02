@@ -58,6 +58,7 @@ Omit `-n` to let Flowless choose the pane count. While reading, use
 | `h` / `l` | Back / forward one pane |
 | `f` / `b` | Forward / back one screen |
 | `g` / `G` | Start / end of file |
+| `[` / `]` | Previous / next file in a Git diff |
 | `/` and `?` | Search forward / backward |
 | `P` | Toggle pretty-printing |
 | `S` | Toggle line wrapping |

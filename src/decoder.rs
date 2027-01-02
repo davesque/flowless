@@ -46,7 +46,7 @@ impl ColorMode {
         self == Self::Diff
             || (self == Self::Auto
                 && !matches!(syntax, Syntax::Explicit(_))
-                && highlight::is_patch(&String::from_utf8_lossy(sample)))
+                && highlight::is_patch(sample))
     }
 }
 

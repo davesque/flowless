@@ -547,6 +547,64 @@ fn patch_pages_carry_syntax_forward_and_recover_headers_after_a_jump() {
 }
 
 #[test]
+fn git_jump_skips_a_false_header_at_a_block_boundary() {
+    let mut file = tempfile().unwrap();
+    let first = "diff --git a/one b/one\n";
+    let last = "diff --git a/two b/two\n";
+    // A full forward block leaves the last byte for UTF-8 boundary checks.
+    let long = "+".repeat(MAX_LINE - 1);
+    let body = "+short\n".repeat(4000);
+    write!(file, "{first}{body}{long}diff --git fake\n{last}").unwrap();
+    let mut window = Window::new(file, ColorMode::Auto, Syntax::Off, Settings::default()).unwrap();
+    let mut pager = Pager::new(Text::default(), Some(2));
+    page(&mut window, &mut pager);
+    assert_eq!(
+        window.find_file(false, || Ok(false)).unwrap(),
+        Some(window.cache.len - last.len() as u64)
+    );
+}
+
+#[test]
+fn git_file_jumps_cross_uncached_pages_in_both_directions() {
+    let first = "diff --git a/start b/start";
+    let second = "diff --git a/middle b/middle";
+    let last = "diff --git a/end b/end";
+    let body = "+diff --git fake\r\n diff --git fake\r\n".repeat(9000);
+    let data = format!("{first}\r\n{body}\x1b[1m{second}\x1b[m\r\n{body}{last}");
+    for mode in [ColorMode::Auto, ColorMode::Never, ColorMode::Preserve] {
+        let mut file = tempfile().unwrap();
+        file.write_all(data.as_bytes()).unwrap();
+        let mut window = Window::new(file, mode, Syntax::Off, Settings::default()).unwrap();
+        let mut pager = Pager::new(Text::default(), Some(2));
+        page(&mut window, &mut pager);
+        let start = window.current(&pager).unwrap().start;
+        pager.handle(KeyCode::Char(']').into());
+        pager.run_search(Some(&mut window), || Ok(true)).unwrap();
+        page(&mut window, &mut pager);
+        assert_eq!(pager.notice.as_deref(), Some("Search canceled"));
+        assert_eq!(start, window.current(&pager).unwrap().start);
+        assert_eq!(pager.top, 0);
+
+        for (key, header) in [
+            (']', second),
+            (']', last),
+            (']', last),
+            ('[', second),
+            ('[', first),
+        ] {
+            pager.handle(KeyCode::Char(key).into());
+            pager.run_search(Some(&mut window), || Ok(false)).unwrap();
+            page(&mut window, &mut pager);
+            let row = pager.visible().next().unwrap();
+            assert_eq!(row.line.to_string(), header);
+            assert_eq!(row.offset, 0);
+            assert_eq!(row.line.style.bg.is_some(), mode == ColorMode::Auto);
+            assert!(window.cache.pages().len() <= 4);
+        }
+    }
+}
+
+#[test]
 fn patch_jump_in_a_huge_hunk_keeps_change_colors_without_scanning_the_file() {
     let mut file = tempfile().unwrap();
     writeln!(file, "@@ -0,0 +1,30000 @@").unwrap();

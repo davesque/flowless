@@ -1,7 +1,71 @@
 //! Keep the visible window intact until a matching page or line slice is ready.
 use super::*;
+use crate::highlight;
 
 impl Window {
+    // Skip the code between files without running either syntax highlighter.
+    // Read in the direction of travel, keeping the live cache intact on a miss.
+    pub(in crate::pager) fn find_file(
+        &mut self,
+        back: bool,
+        mut cancel: impl FnMut() -> io::Result<bool>,
+    ) -> io::Result<Option<u64>> {
+        if self.cache.kind != Paging::Text {
+            return Ok(None);
+        }
+        let pages = self.cache.pages();
+        let (Some(first), Some(last)) = (pages.front(), pages.back()) else {
+            return Ok(None);
+        };
+        let mut edge = if back { first.start } else { last.end };
+        let limit = if back { 0 } else { self.cache.len };
+        let mut blocks = 0;
+        while edge.offset != limit {
+            if blocks % 32 == 0 && cancel()? {
+                return Ok(None);
+            }
+            let (other, data) = self.cache.read(edge, back)?;
+            blocks += 1;
+            let start = edge.offset.min(other.offset);
+            edge = other;
+            let mut headers = highlight::git_header_offsets(&data);
+            while let Some(i) = if back {
+                headers.next_back()
+            } else {
+                headers.next()
+            } {
+                // A storage block can also start in the middle of an oversized line.
+                if i == 0
+                    && start > 0
+                    && !matches!(
+                        self.cache.storage().read(start - 1..start)?[0],
+                        b'\r' | b'\n'
+                    )
+                {
+                    continue;
+                }
+                return Ok(Some(start + i as u64));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(in crate::pager) fn open_file_at(
+        &mut self,
+        pager: &mut Pager,
+        offset: u64,
+    ) -> io::Result<()> {
+        let edge = Edge {
+            offset,
+            ..Default::default()
+        };
+        self.pending_line = None;
+        self.cache.clear();
+        pager.update(DocumentUpdate::default());
+        pager.top = 0;
+        self.load(edge, false, pager)
+    }
+
     // Scan outside the cache in two disjoint intervals. Keep the live viewport
     // and its table widths intact until a page actually contains a match.
     pub(in crate::pager) fn search_pages(

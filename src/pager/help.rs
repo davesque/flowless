@@ -22,6 +22,7 @@ const BROWSE: &[Section] = &[
             ("Enter / Space", "Forward one row / one screen"),
             ("d / u", "Forward / back half a screen"),
             ("g / G   Home / End", "Start / end of file"),
+            ("[ / ]", "Previous / next file in Git diff"),
             ("e / y", "Down / up five rows"),
             ("Wheel", "Scroll one row, even past edges"),
             ("J / K", "Down / up one row past edges"),
@@ -46,7 +47,6 @@ const BROWSE: &[Section] = &[
             ("n / N", "Repeat / reverse search"),
             (r"\c / \C", "Ignore / match case in pattern"),
             ("Esc, Ctrl+H", "Hide highlights, keep pattern"),
-            ("Esc, Ctrl+C", "Cancel prompt or search"),
         ],
     },
 ];
@@ -56,6 +56,7 @@ const TOOLS: &[Section] = &[
         title: "Prompt editing",
         bindings: &[
             ("Enter", "Submit or repeat last search"),
+            ("Esc, Ctrl+C", "Cancel prompt or search"),
             ("↑ / ↓", "Previous / next search"),
             ("Backspace", "Close an empty prompt"),
             ("Ctrl+W / Ctrl+U", "Erase previous word / to start"),
