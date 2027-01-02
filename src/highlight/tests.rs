@@ -76,7 +76,7 @@ fn patch_word_colors_keep_syntax_and_headers_across_reads() {
 }
 
 #[test]
-fn patch_groups_word_markers_across_lines_reads_and_pages() {
+fn patch_hides_word_markers_across_lines_reads_and_pages() {
     let header = "diff --git a/x b/x\n@@ -1,3 +1,3 @@\n";
     let first = "prefix \x1b[31m[-old-]\x1b[m\n";
     let middle = "\x1b[31m[-more-]\x1b[m\x1b[32m{+new+}\x1b[m\n";
@@ -85,13 +85,12 @@ fn patch_groups_word_markers_across_lines_reads_and_pages() {
     let expected = Patch::default().page(&input);
     assert_eq!(
         expected.to_string(),
-        format!("{header}prefix [-old\nmore-]{{+new\n  next\nend+}} suffix")
+        format!("{header}prefix old\nmorenew\n  next\nend suffix")
     );
     assert_eq!(expected.lines[4].spans[0].style.bg, Some(words::ADDED));
     let prefix = format!("{header}{first}{middle}");
     let mut patch = Patch::default();
     let mut pages = patch.page(&prefix);
-    patch.finish_page(&mut pages, last);
     let tail = patch.page(last);
     assert_eq!(Patch::resume(&prefix, false).page(last), tail);
     pages.lines.extend(tail.lines);
@@ -107,25 +106,13 @@ fn patch_groups_word_markers_across_lines_reads_and_pages() {
 }
 
 #[test]
-fn patch_does_not_join_literal_or_incomplete_markers() {
-    let header = "@@ -1 +1,2 @@\n";
-    for next in [
-        "{+literal+}",
-        "\x1b[32m{+unfinished\x1b[m",
-        "\x1b[31m{+wrong color+}\x1b[m",
-        "\x1b[32m{+next+}\x1b[m",
-    ] {
-        let prefix = format!("{header}\x1b[32m{{+first+}}\x1b[m\n");
-        let mut state = Patch::default();
-        let mut page = state.page(&prefix);
-        state.finish_page(&mut page, next);
-        page.lines.extend(state.page(next).lines);
-        let whole = Patch::default().page(&format!("{prefix}{next}"));
-        assert_eq!(page, whole);
-        let joined = next.contains("next");
-        assert_eq!(whole.lines[1].to_string().ends_with("+}"), !joined);
-        assert_eq!(whole.lines[2].to_string().starts_with("{+"), !joined);
-    }
+fn patch_keeps_literal_incomplete_and_mismatched_markers() {
+    let input =
+        "@@ -1 +1,3 @@\n{+literal+}\n\x1b[32m{+unfinished\x1b[m\n\x1b[31m{+wrong color+}\x1b[m\n";
+    assert_eq!(
+        Patch::default().page(input).to_string(),
+        "@@ -1 +1,3 @@\n{+literal+}\n{+unfinished\n{+wrong color+}"
+    );
 }
 
 #[test]
@@ -133,27 +120,37 @@ fn patch_keeps_separate_regions_around_context_and_blank_lines() {
     let input = "@@ -1 +1,5 @@\n\x1b[32m{+one+}\x1b[m\n\n\x1b[32m{+two+}\x1b[m\n  \x1b[32m{+three+}\x1b[m\n\x1b[31m[-four-]\x1b[m\n";
     assert_eq!(
         Patch::default().page(input).to_string(),
-        "@@ -1 +1,5 @@\n{+one+}\n\n{+two+}\n  {+three+}\n[-four-]"
+        "@@ -1 +1,5 @@\none\n\ntwo\n  three\nfour"
     );
 }
 
 #[test]
-fn patch_word_markers_keep_rust_syntax_outside_the_delimiters() {
+fn word_diffs_preserve_indentation_and_spacing() {
+    for (input, expected) in [
+        ("\x1b[31m[- old-]\x1b[m", " old"),
+        ("\x1b[32m{+    code+}\x1b[m", "    code"),
+        ("\x1b[32m{+one two+}\x1b[m", "one two"),
+        ("\x1b[32m{+\tcode+}\x1b[m", "\tcode"),
+        ("x \x1b[31m[- old-]\x1b[m", "x  old"),
+        ("\x1b[32m{+ +}\x1b[m", " "),
+        ("\x1b[32m{+ 🦀+}\x1b[m suffix", " 🦀 suffix"),
+    ] {
+        let patch = format!("--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n{input}\n");
+        assert_eq!(Patch::default().page(&patch).lines[3].to_string(), expected);
+    }
+}
+
+#[test]
+fn patch_word_diffs_keep_rust_syntax_and_edit_backgrounds() {
     let input =
         "--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\nfn \x1b[31m[-old-]\x1b[m\x1b[32m{+new+}\x1b[m() {}\n";
     let text = Patch::default().page(input);
     let line = &text.lines[3];
-    assert_eq!(line.to_string(), "fn [-old-]{+new+}() {}");
+    assert_eq!(line.to_string(), "fn oldnew() {}");
     let style = |word: &str| line.spans.iter().find(|s| s.content == word).unwrap().style;
-    for (open, name, close, bg) in [
-        ("[-", "old", "-]", words::REMOVED),
-        ("{+", "new", "+}", words::ADDED),
-    ] {
-        assert_eq!(style(open).bg, Some(bg));
+    for (name, bg) in [("old", words::REMOVED), ("new", words::ADDED)] {
         assert_eq!(style(name).bg, Some(bg));
-        assert_eq!(style(close).bg, Some(bg));
         assert_ne!(style(name).fg, style("fn").fg);
-        assert_ne!(style(name).fg, style(open).fg);
     }
 }
 

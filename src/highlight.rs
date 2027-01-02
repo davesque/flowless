@@ -60,8 +60,6 @@ pub struct Patch {
     parser: Parser,
     stripper: anstream::adapter::StripStr,
     inline: bool,
-    trailing: Option<Line<'static>>,
-    continuation: Option<Color>,
     old: Option<Source>,
     new: Option<Source>,
     changes: Changes,
@@ -134,12 +132,8 @@ impl Patch {
             parser,
             ..Self::default()
         };
-        let mut last = None;
         for line in lines {
-            last = (patch.classify(line).0 == Record::Inline).then_some(line);
-        }
-        if let Some(input) = last {
-            patch.continuation = inline::Boundaries::inspect(input).end;
+            patch.classify(line);
         }
         patch.old = patch.parser.old.map(Source::new);
         patch.new = patch.parser.new.map(Source::new);
@@ -148,27 +142,12 @@ impl Patch {
 
     pub fn page(&mut self, input: &str) -> Text<'static> {
         let text = self.render(input, "");
-        self.trailing = None;
         self.changes = Changes::default();
         text
     }
 
-    pub fn ends_in_edit(&self) -> bool {
-        self.continuation.is_some()
-    }
-
-    pub fn finish_page(&mut self, text: &mut Text<'static>, next: &str) {
-        if self.ends_in_edit() && self.continuation == inline::Boundaries::inspect(next).start {
-            if let Some(line) = text.lines.last_mut() {
-                line.spans.pop();
-            }
-        } else {
-            self.continuation = None;
-        }
-    }
-
     pub fn pending(&self) -> usize {
-        self.changes.lines.len() + usize::from(self.trailing.is_some())
+        self.changes.lines.len()
     }
 
     pub fn render(&mut self, complete: &str, partial: &str) -> Text<'static> {
@@ -178,13 +157,11 @@ impl Patch {
         }
         if partial.is_empty() {
             text.lines.extend_from_slice(&self.changes.lines);
-            text.lines.extend(self.trailing.clone());
         } else {
             // Preview unfinished input without advancing grammar or hunk state.
             let mut preview = self.clone();
             preview.push(partial.trim_end_matches('\r'), &mut text);
             preview.changes.flush(&mut text);
-            text.lines.extend(preview.trailing);
         }
         text
     }
@@ -213,31 +190,12 @@ impl Patch {
     fn push(&mut self, input: &str, text: &mut Text<'static>) {
         let (kind, clean) = self.classify(input);
         let raw = clean.as_ref();
-        // Keep at most one line pending until the next edit is known.
-        // Both boundaries must be complete, same-color Git marker pairs.
         if kind == Record::Inline {
             self.changes.flush(text);
-            let (mut line, edges) = inline::render(input, raw, &mut self.old, &mut self.new);
-            let join = edges.start.is_some() && edges.start == self.continuation;
-            if let Some(mut previous) = self.trailing.take() {
-                if join {
-                    previous.spans.pop();
-                }
-                text.lines.push(previous);
-            }
-            if join {
-                line.spans.remove(0);
-            }
-            self.continuation = edges.end;
-            if self.ends_in_edit() {
-                self.trailing = Some(line);
-            } else {
-                text.lines.push(line);
-            }
+            text.lines
+                .push(inline::render(input, raw, &mut self.old, &mut self.new));
             return;
         }
-        self.continuation = None;
-        text.lines.extend(self.trailing.take());
         if matches!(kind, Record::Removed | Record::Added) {
             let removed = kind == Record::Removed;
             let (source, bg, fg) = if removed {

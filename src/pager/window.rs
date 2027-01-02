@@ -222,13 +222,7 @@ impl Window {
         } else if self.mode == ColorMode::Diff {
             let mut state = self.cache.patch_at(start.offset)?;
             let input = String::from_utf8_lossy(&data);
-            let mut text = state.page(&input);
-            if state.ends_in_edit() && end.offset < self.cache.len {
-                let limit = (end.offset + MAX_LINE as u64).min(self.cache.len);
-                let next = self.cache.storage().read(end.offset..limit)?;
-                let len = memchr::memchr2(b'\r', b'\n', &next).unwrap_or(next.len());
-                state.finish_page(&mut text, &String::from_utf8_lossy(&next[..len]));
-            }
+            let text = state.page(&input);
             patch = Some(state);
             text.into()
         } else {

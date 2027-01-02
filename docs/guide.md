@@ -303,10 +303,8 @@ Use `git diff --color-words | flowless` to see edits inline, including
 changes in rewrapped paragraphs. With Git’s default red and green colors,
 Flowless marks removed words with a red background and added words with
 a green background. You keep syntax colors and file navigation.
-For visible `[-removed-]` and `{+added+}` markers alongside the colors,
-use `git diff --color=always --word-diff=plain | flowless`.
-Flowless shows one pair of markers when an addition or deletion continues
-directly onto the next line. Blank lines and unchanged text separate edits.
+With `git diff --color=always --word-diff=plain | flowless`, Flowless
+hides Git’s colored word markers and preserves indentation.
 
 Each `diff --git` header has a blue-gray background. Press `]` to bring the
 next header to the top of the leftmost pane. Press `[` to jump to the

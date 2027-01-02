@@ -2,37 +2,6 @@
 use super::*;
 use ansi_to_tui::IntoText;
 
-// Only join markers that touch the newline. Whitespace outside a marker
-// is unchanged context and ends the edit.
-#[derive(Default)]
-pub(super) struct Boundaries {
-    pub start: Option<Color>,
-    pub end: Option<Color>,
-}
-
-fn marked(span: &Span<'_>) -> Option<Color> {
-    let (open, _, _) = segment(span);
-    span.style.fg.filter(|_| !open.is_empty())
-}
-
-impl Boundaries {
-    fn from_line(line: &Line<'_>) -> Self {
-        Self {
-            start: line.spans.first().and_then(marked),
-            end: line.spans.last().and_then(marked),
-        }
-    }
-
-    pub fn inspect(input: &str) -> Self {
-        input
-            .as_bytes()
-            .into_text()
-            .ok()
-            .and_then(|text| text.lines.first().map(Self::from_line))
-            .unwrap_or_default()
-    }
-}
-
 pub(super) fn detect(input: &str, clean: &str) -> bool {
     // Git can emit a whole word hunk without ANSI escapes when only
     // line endings changed. Unified context always has a leading space.
@@ -52,19 +21,17 @@ pub(super) fn detect(input: &str, clean: &str) -> bool {
     }
 }
 
-// Git's plain mode includes delimiters inside the colored segment. Keep
-// them visible without feeding brackets and operators to the grammar.
-fn segment<'a>(span: &'a Span<'_>) -> (&'static str, &'a str, &'static str) {
+// Strip only complete marker pairs in the matching Git color.
+fn segment<'a>(span: &'a Span<'_>) -> &'a str {
     let text = span.content.as_ref();
     let (open, close) = match span.style.fg {
         Some(Color::Red) => ("[-", "-]"),
         Some(Color::Green) => ("{+", "+}"),
-        _ => return ("", text, ""),
+        _ => return text,
     };
-    match text.strip_prefix(open).and_then(|s| s.strip_suffix(close)) {
-        Some(body) => (open, body, close),
-        None => ("", text, ""),
-    }
+    text.strip_prefix(open)
+        .and_then(|s| s.strip_suffix(close))
+        .unwrap_or(text)
 }
 
 // Consume exactly one Git segment, splitting syntax spans at edit boundaries.
@@ -102,7 +69,7 @@ pub(super) fn render(
     clean: &str,
     old: &mut Option<Source>,
     new: &mut Option<Source>,
-) -> (Line<'static>, Boundaries) {
+) -> Line<'static> {
     let Some(line) = input
         .as_bytes()
         .into_text()
@@ -111,15 +78,14 @@ pub(super) fn render(
         .filter(|line| line.to_string() == clean)
     else {
         code(old, clean);
-        return (code(new, clean), Boundaries::default());
+        return code(new, clean);
     };
-    let boundaries = Boundaries::from_line(&line);
     // Parse each version separately so adjacent deleted and inserted tokens
     // never become a single identifier or leak comment state across versions.
     let mut before = String::new();
     let mut after = String::new();
     for span in &line.spans {
-        let (_, body, _) = segment(span);
+        let body = segment(span);
         if span.style.fg != Some(Color::Green) {
             before.push_str(body);
         }
@@ -131,8 +97,7 @@ pub(super) fn render(
     let mut right = Tokens::new(new, &after);
     let mut result = Line::default();
     for span in line.spans {
-        let (open, body, close) = segment(&span);
-        let len = body.len();
+        let len = segment(&span).len();
         let (tokens, bg) = match span.style.fg {
             Some(Color::Red) => (&mut left, Some(words::REMOVED)),
             Some(Color::Green) => (&mut right, Some(words::ADDED)),
@@ -141,17 +106,10 @@ pub(super) fn render(
                 (&mut right, None)
             }
         };
-        let marker = Style { bg, ..span.style }.bold();
-        if !open.is_empty() {
-            result.spans.push(Span::styled(open, marker));
-        }
         tokens.take(len, |text, mut style| {
             style.bg = bg;
             result.spans.push(Span::styled(text.to_owned(), style));
         });
-        if !close.is_empty() {
-            result.spans.push(Span::styled(close, marker));
-        }
     }
-    (result, boundaries)
+    result
 }
