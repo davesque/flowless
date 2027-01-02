@@ -21,6 +21,14 @@ test:
 build:
 	cargo build --workspace --locked
 
+.PHONY: release
+release:
+	cargo build --workspace --release --locked
+
+.PHONY: install
+install:
+	cargo install --path . --locked
+
 .PHONY: run
 run:
 	cargo run --locked
