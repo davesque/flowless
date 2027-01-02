@@ -10,6 +10,8 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
 const MAX_WORDS: usize = 128;
+pub(super) const REMOVED: Color = Color::Rgb(86, 42, 48);
+pub(super) const ADDED: Color = Color::Rgb(31, 73, 52);
 
 pub(super) fn emphasize(old: &mut Line<'static>, new: &mut Line<'static>) {
     let left = old.to_string();
@@ -52,8 +54,8 @@ pub(super) fn emphasize(old: &mut Line<'static>, new: &mut Line<'static>) {
             j += 1;
         }
     }
-    paint(old, &removed, Color::Rgb(86, 42, 48));
-    paint(new, &added, Color::Rgb(31, 73, 52));
+    paint(old, &removed, REMOVED);
+    paint(new, &added, ADDED);
 }
 
 fn paint(line: &mut Line<'static>, edits: &[Range<usize>], color: Color) {

@@ -275,15 +275,10 @@ impl Decoder {
         let (complete, partial) = bytes.split_at(end);
         if let Some(patch) = &mut self.patch {
             let from_line = from_line - patch.pending();
-            let mut stripper = self.stripper.clone();
-            let complete: String = stripper
-                .strip_next(&String::from_utf8_lossy(complete))
-                .collect();
-            self.stripper = stripper.clone();
-            let partial: String = stripper
-                .strip_next(&String::from_utf8_lossy(partial))
-                .collect();
-            let text = patch.render(&complete, &partial);
+            let text = patch.render(
+                &String::from_utf8_lossy(complete),
+                &String::from_utf8_lossy(partial),
+            );
             self.line = from_line + text.lines.len() - usize::from(!partial.is_empty());
             return Ok(DocumentUpdate {
                 from_line,

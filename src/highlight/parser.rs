@@ -13,6 +13,7 @@ pub(super) enum Record {
     Removed,
     Added,
     Context,
+    Inline,
     Other,
 }
 
@@ -42,6 +43,10 @@ fn ranges(line: &str) -> Option<(usize, usize)> {
 }
 
 impl Parser {
+    pub fn in_hunk(&self) -> bool {
+        self.remaining.is_some_and(|counts| counts != (0, 0))
+    }
+
     // A random seek can land inside a hunk whose header is outside the cache.
     pub fn fragment() -> Self {
         Self {

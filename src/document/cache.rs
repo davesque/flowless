@@ -246,7 +246,6 @@ impl PageCache {
         // scanning to the beginning of an arbitrarily large patch.
         let n = offset.min(MAX_LINE as u64);
         let prefix = self.file.read(offset - n..offset)?;
-        let prefix = anstream::adapter::strip_bytes(&prefix).into_vec();
         Ok(Box::new(Patch::resume(
             &String::from_utf8_lossy(&prefix),
             offset > n,
